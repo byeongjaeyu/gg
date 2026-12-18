@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initializeApp, getApps } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -17,6 +18,7 @@ const adminApp = getApps().length
   : initializeApp({ projectId: firebaseConfig.projectId });
 
 const db = getFirestore(adminApp, firebaseConfig.firestoreDatabaseId);
+const adminAuth = getAuth(adminApp);
 
 const DAILY_GLOBAL_LIMIT = Math.max(1, Number(process.env.DAILY_GLOBAL_ANALYSIS_LIMIT) || 25);
 const DAILY_USER_LIMIT = Math.max(1, Number(process.env.DAILY_USER_ANALYSIS_LIMIT) || 3);
@@ -491,6 +493,28 @@ app.post('/api/analyze', async (req, res) => {
       });
     }
 
+    // Require authenticated Google user for any new (non-cached) video analysis
+    const authHeader = typeof req.headers.authorization === 'string'
+      ? req.headers.authorization.trim()
+      : '';
+    if (!authHeader.startsWith('Bearer ')) {
+      return res.status(401).json({
+        code: 'AUTH_REQUIRED',
+        message: '신규 유튜브 영상 분석은 Google 로그인 후 이용할 수 있습니다.',
+      });
+    }
+
+    let decodedToken;
+    try {
+      const idToken = authHeader.slice('Bearer '.length).trim();
+      decodedToken = await adminAuth.verifyIdToken(idToken);
+    } catch {
+      return res.status(401).json({
+        code: 'INVALID_AUTH_TOKEN',
+        message: '로그인 세션이 만료되었습니다. 다시 Google 로그인 후 시도해 주세요.',
+      });
+    }
+
     const headerKey = typeof req.headers['x-gemini-api-key'] === 'string'
       ? req.headers['x-gemini-api-key'].trim()
       : '';
@@ -503,23 +527,23 @@ app.post('/api/analyze', async (req, res) => {
       });
     }
 
-    // Enforce global & per-visitor daily hard caps whenever server-owned key is used
+    // Enforce global & per-user daily hard caps keyed by verified Firebase UID
     const usingServerKey = !headerKey && Boolean(serverKey);
     if (usingServerKey) {
-      const clientKey = getClientKey(req);
-      const quota = await reserveDailyQuota(clientKey);
+      const userQuotaKey = `uid_${decodedToken.uid}`;
+      const quota = await reserveDailyQuota(userQuotaKey);
       if (!quota.ok) {
         const msg =
           quota.reason === 'DAILY_GLOBAL_LIMIT'
             ? `오늘의 무료 신규 영상 분석 한도(${DAILY_GLOBAL_LIMIT}건)가 모두 소진되었습니다. 내일 자정(KST)에 초기화되며, 이미 분석된 캐시 레시피는 무제한으로 보실 수 있습니다.`
-            : `하루 최대 ${DAILY_USER_LIMIT}편의 신규 영상만 분석할 수 있습니다. 내일 자정(KST)에 초기화되며, 캐시된 레시피는 무제한 무료입니다.`;
+            : `계정당 하루 최대 ${DAILY_USER_LIMIT}편의 신규 영상만 분석할 수 있습니다. 내일 자정(KST)에 초기화되며, 캐시된 레시피는 무제한 무료입니다.`;
         return res.status(429).json({
           code: quota.reason,
           message: msg,
         });
       }
       reservedDate = quota.date;
-      reservedClientKey = clientKey;
+      reservedClientKey = userQuotaKey;
     }
 
     const selectedModel = ALLOWED_MODELS[model] ? model : DEFAULT_MODEL;

@@ -290,9 +290,20 @@ export function App() {
       return;
     }
 
+    const activeUser = auth.currentUser;
+    if (!activeUser) {
+      setAnalyzeError('신규 유튜브 영상 분석은 Google 로그인 후 이용할 수 있습니다.');
+      await handleSignIn();
+      return;
+    }
+
     setIsAnalyzing(true);
     try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      const idToken = await activeUser.getIdToken();
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      };
       if (apiKey.trim()) {
         headers['x-gemini-api-key'] = apiKey.trim();
       }
@@ -309,6 +320,8 @@ export function App() {
       if (!res.ok) {
         if (data.code === 'MISSING_API_KEY') {
           setApiKeyModalOpen(true);
+        } else if (data.code === 'AUTH_REQUIRED' || data.code === 'INVALID_AUTH_TOKEN') {
+          await handleSignIn();
         }
         setAnalyzeError(data.message || '레시피 분석에 실패했습니다.');
         return;
@@ -580,37 +593,62 @@ export function App() {
                         type="text"
                         value={youtubeUrl}
                         onChange={(e) => setYoutubeUrl(e.target.value)}
-                        placeholder="유튜브 요리 영상 또는 쇼츠 링크를 붙여넣으세요 (youtube.com / youtu.be)"
+                        placeholder={
+                          user
+                            ? '유튜브 요리 영상 또는 쇼츠 링크를 붙여넣으세요 (youtube.com / youtu.be)'
+                            : 'Google 로그인 후 새 유튜브 요리 영상을 분석할 수 있습니다'
+                        }
                         className="url-input"
-                        disabled={isAnalyzing}
+                        disabled={isAnalyzing || !user}
                       />
                     </div>
-                    <button
-                      type="submit"
-                      className="btn btn-primary analyzer-submit"
-                      disabled={isAnalyzing}
-                    >
-                      <Sparkles size={17} />
-                      {isAnalyzing ? '레시피 추출 중...' : '요리 모드 열기'}
-                    </button>
+                    {user ? (
+                      <button
+                        type="submit"
+                        className="btn btn-primary analyzer-submit"
+                        disabled={isAnalyzing}
+                      >
+                        <Sparkles size={17} />
+                        {isAnalyzing ? '레시피 추출 중...' : '요리 모드 열기'}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-dark analyzer-submit"
+                        onClick={handleSignIn}
+                      >
+                        <LogIn size={17} />
+                        로그인 후 분석하기
+                      </button>
+                    )}
                   </div>
 
                   <div className="analyzer-options-row">
                     <span className="analyzer-hint-pill">
-                      분석 완료 즉시 <strong>전체화면 원터치 스텝·타이머 모드</strong>로 열립니다
+                      {user ? (
+                        <>
+                          분석 완료 즉시 <strong>전체화면 원터치 스텝·타이머 모드</strong>로 열립니다
+                        </>
+                      ) : (
+                        <>
+                          신규 영상 분석은 <strong>Google 로그인 회원 전용</strong>입니다 · 아래 캐시 레시피는 바로 열 수 있어요
+                        </>
+                      )}
                     </span>
 
-                    <button
-                      type="button"
-                      className="text-link-btn"
-                      onClick={() => setShowTextOption((v) => !v)}
-                    >
-                      {showTextOption ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
-                      설명란/재료 텍스트 함께 넣기 (선택)
-                    </button>
+                    {user && (
+                      <button
+                        type="button"
+                        className="text-link-btn"
+                        onClick={() => setShowTextOption((v) => !v)}
+                      >
+                        {showTextOption ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                        설명란/재료 텍스트 함께 넣기 (선택)
+                      </button>
+                    )}
                   </div>
 
-                  {showTextOption && (
+                  {user && showTextOption && (
                     <div className="raw-text-box">
                       <textarea
                         value={rawText}
@@ -625,7 +663,7 @@ export function App() {
                   {hasServerKey && dailyQuota && (
                     <p className="field-hint" style={{ marginBottom: 0 }}>
                       오늘 무료 신규 분석 <strong>{dailyQuota.remaining}/{dailyQuota.limit}</strong>건 남음
-                      (1인 하루 {dailyQuota.perUserLimit}편 · 이미 캐시된 레시피는 무제한)
+                      (로그인 계정당 하루 {dailyQuota.perUserLimit}편 · 이미 캐시된 레시피는 무제한)
                     </p>
                   )}
 
