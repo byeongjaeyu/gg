@@ -18,7 +18,7 @@ const adminApp = getApps().length
 
 const db = getFirestore(adminApp, firebaseConfig.firestoreDatabaseId);
 
-const DAILY_GLOBAL_LIMIT = Math.max(1, Number(process.env.DAILY_GLOBAL_ANALYSIS_LIMIT) || 40);
+const DAILY_GLOBAL_LIMIT = Math.max(1, Number(process.env.DAILY_GLOBAL_ANALYSIS_LIMIT) || 25);
 const DAILY_USER_LIMIT = Math.max(1, Number(process.env.DAILY_USER_ANALYSIS_LIMIT) || 3);
 
 function getKstDateKey() {
@@ -111,8 +111,8 @@ async function refundDailyQuota(date, clientKey) {
   }
 }
 
+const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
 const ALLOWED_MODELS = {
-  'gemini-2.5-flash-lite': { inputPerMillion: 0.1, outputPerMillion: 0.4 },
   'gemini-3.5-flash-lite': { inputPerMillion: 0.3, outputPerMillion: 2.5 },
 };
 
@@ -522,7 +522,7 @@ app.post('/api/analyze', async (req, res) => {
       reservedClientKey = clientKey;
     }
 
-    const selectedModel = ALLOWED_MODELS[model] ? model : 'gemini-2.5-flash-lite';
+    const selectedModel = ALLOWED_MODELS[model] ? model : DEFAULT_MODEL;
     const oembed = await fetchYouTubeOEmbed(videoId);
     const canonicalUrl = `https://www.youtube.com/watch?v=${videoId}`;
     const trimmedRawText = typeof rawText === 'string' ? rawText.trim().slice(0, 15000) : '';

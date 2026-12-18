@@ -67,7 +67,7 @@ export function ApiKeyModal({
             className="text-input"
           />
           <p className="field-hint">
-            키는 현재 브라우저에만 보관되며 저장소에 기록되지 않습니다. (10분 영상 기준 2.5 Flash-Lite 약 9원)
+            키는 현재 브라우저에만 보관되며 저장소에 기록되지 않습니다.
           </p>
 
           <a

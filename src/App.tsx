@@ -66,9 +66,6 @@ export function App() {
   const [youtubeUrl, setYoutubeUrl] = useState<string>('');
   const [rawText, setRawText] = useState<string>('');
   const [showTextOption, setShowTextOption] = useState<boolean>(false);
-  const [selectedModel, setSelectedModel] = useState<
-    'gemini-2.5-flash-lite' | 'gemini-3.5-flash-lite'
-  >('gemini-2.5-flash-lite');
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
 
@@ -306,7 +303,6 @@ export function App() {
         body: JSON.stringify({
           youtubeUrl: youtubeUrl.trim(),
           rawText: rawText.trim() || undefined,
-          model: selectedModel,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -600,22 +596,9 @@ export function App() {
                   </div>
 
                   <div className="analyzer-options-row">
-                    <div className="model-toggle" role="radiogroup" aria-label="분석 모델 선택">
-                      <button
-                        type="button"
-                        className={`model-pill ${selectedModel === 'gemini-2.5-flash-lite' ? 'is-active' : ''}`}
-                        onClick={() => setSelectedModel('gemini-2.5-flash-lite')}
-                      >
-                        2.5 Flash-Lite · 초저가 (~9원)
-                      </button>
-                      <button
-                        type="button"
-                        className={`model-pill ${selectedModel === 'gemini-3.5-flash-lite' ? 'is-active' : ''}`}
-                        onClick={() => setSelectedModel('gemini-3.5-flash-lite')}
-                      >
-                        3.5 Flash-Lite · 고정밀 (~29원)
-                      </button>
-                    </div>
+                    <span className="analyzer-hint-pill">
+                      분석 완료 즉시 <strong>전체화면 원터치 스텝·타이머 모드</strong>로 열립니다
+                    </span>
 
                     <button
                       type="button"
@@ -623,7 +606,7 @@ export function App() {
                       onClick={() => setShowTextOption((v) => !v)}
                     >
                       {showTextOption ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
-                      설명란/자막 복붙으로 분석 (~1원)
+                      설명란/재료 텍스트 함께 넣기 (선택)
                     </button>
                   </div>
 
