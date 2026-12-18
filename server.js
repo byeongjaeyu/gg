@@ -1,0 +1,547 @@
+import express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { initializeApp, getApps } from 'firebase-admin/app';
+import { getFirestore } from 'firebase-admin/firestore';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const firebaseConfigPath = path.join(__dirname, 'firebase-applet-config.json');
+const firebaseConfig = JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf8'));
+
+const adminApp = getApps().length
+  ? getApps()[0]
+  : initializeApp({ projectId: firebaseConfig.projectId });
+
+const db = getFirestore(adminApp, firebaseConfig.firestoreDatabaseId);
+
+const ALLOWED_MODELS = {
+  'gemini-2.5-flash-lite': { inputPerMillion: 0.1, outputPerMillion: 0.4 },
+  'gemini-3.5-flash-lite': { inputPerMillion: 0.3, outputPerMillion: 2.5 },
+};
+
+const CURATED_RECIPES = [
+  {
+    videoId: 'qWbHSOplcvY',
+    youtubeUrl: 'https://www.youtube.com/watch?v=qWbHSOplcvY',
+    title: '돼지고기 묵은지 김치찌개',
+    channelName: '백종원의 요리비책',
+    thumbnailUrl: 'https://i.ytimg.com/vi/qWbHSOplcvY/hqdefault.jpg',
+    summary: '고기를 먼저 충분히 끓여 진한 기름 육수를 낸 뒤 신김치를 넣어 푹 끓이는 실패 없는 김치찌개.',
+    baseServings: 2,
+    prepMinutes: 25,
+    difficulty: '쉬움',
+    category: '한식',
+    ingredients: [
+      { name: '돼지고기 목살 또는 앞다리살', amount: 250, unit: 'g', note: '한입 크기로 썰기', essential: true, coupangQuery: '돼지고기 앞다리살 찌개용' },
+      { name: '잘 익은 신김치', amount: 300, unit: 'g', note: '먹기 좋게 자르기', essential: true, coupangQuery: '묵은지 배추김치' },
+      { name: '쌀뜨물 또는 물', amount: 600, unit: 'ml', note: '종이컵 약 3컵', essential: true, coupangQuery: '' },
+      { name: '대파', amount: 0.5, unit: '대', note: '어슷 썰기', essential: true, coupangQuery: '대파' },
+      { name: '두부', amount: 0.5, unit: '모', note: '두툼하게 썰기', essential: false, coupangQuery: '찌개용 두부' },
+      { name: '고춧가루', amount: 1.5, unit: '큰술', note: '고운 고춧가루 섞으면 좋음', essential: true, coupangQuery: '국내산 고춧가루' },
+      { name: '다진 마늘', amount: 1, unit: '큰술', note: '', essential: true, coupangQuery: '다진마늘' },
+      { name: '국간장', amount: 1, unit: '큰술', note: '부족한 간은 새우젓으로', essential: true, coupangQuery: '국간장' },
+      { name: '새우젓', amount: 0.5, unit: '큰술', note: '감칠맛 핵심', essential: false, coupangQuery: '새우젓' },
+    ],
+    steps: [
+      { order: 1, title: '고기 육수 먼저 우려내기', instruction: '냄비에 돼지고기와 물 600ml를 넣고 중강불로 8분간 끓여 진한 고기 기름을 우려냅니다.', timerSeconds: 480, timestampSeconds: 135, tip: '고기를 볶지 않고 물에 먼저 끓여도 잡내 없이 깊은 맛이 납니다.' },
+      { order: 2, title: '신김치와 국간장 투입', instruction: '잘라둔 신김치와 국간장, 새우젓을 넣고 중불에서 10분간 뚜껑을 덮고 푹 끓입니다.', timerSeconds: 600, timestampSeconds: 260, tip: '김치가 투명해질 정도로 푹 끓여야 식당 맛이 납니다.' },
+      { order: 3, title: '양념과 마늘로 칼칼하게', instruction: '다진 마늘과 고춧가루를 풀어 넣고 3분 더 끓여 붉은 기름을 끌어올립니다.', timerSeconds: 180, timestampSeconds: 365, tip: '신맛이 너무 강하면 설탕 1/3큰술만 살짝 넣으세요.' },
+      { order: 4, title: '두부·대파 올리고 마무리', instruction: '두부와 대파를 올려 2분간 한소끔 더 끓인 뒤 불을 끕니다.', timerSeconds: 120, timestampSeconds: 450, tip: '두부는 마지막에 넣어야 부서지지 않고 부드럽습니다.' },
+    ],
+    sourceType: 'curated',
+    isPublic: true,
+    createdAt: '2026-12-01T00:00:00.000Z',
+  },
+  {
+    videoId: 'gZKKiRxqgV0',
+    youtubeUrl: 'https://www.youtube.com/watch?v=gZKKiRxqgV0',
+    title: '불맛 가득 매콤달콤 제육볶음',
+    channelName: '백종원 레시피',
+    thumbnailUrl: 'https://i.ytimg.com/vi/gZKKiRxqgV0/hqdefault.jpg',
+    summary: '고기를 먼저 센 불에 노릇하게 구워 기름을 뺀 뒤 설탕으로 단맛 코팅 후 양념을 볶아 불맛을 살립니다.',
+    baseServings: 2,
+    prepMinutes: 20,
+    difficulty: '쉬움',
+    category: '한식',
+    ingredients: [
+      { name: '돼지고기 앞다리살 또는 삼겹살', amount: 400, unit: 'g', note: '한입 크기', essential: true, coupangQuery: '돼지고기 불고기용 앞다리살' },
+      { name: '양파', amount: 0.5, unit: '개', note: '채 썰기', essential: true, coupangQuery: '양파' },
+      { name: '대파', amount: 1, unit: '대', note: '길쭉하게 썰기', essential: true, coupangQuery: '대파' },
+      { name: '고추장', amount: 1.5, unit: '큰술', note: '', essential: true, coupangQuery: '태양초 고추장' },
+      { name: '고춧가루', amount: 2, unit: '큰술', note: '굵은 고춧가루', essential: true, coupangQuery: '고춧가루' },
+      { name: '진간장', amount: 2, unit: '큰술', note: '', essential: true, coupangQuery: '진간장' },
+      { name: '설탕', amount: 1.5, unit: '큰술', note: '고기에 먼저 볶기', essential: true, coupangQuery: '황설탕' },
+      { name: '다진 마늘', amount: 1, unit: '큰술', note: '', essential: true, coupangQuery: '다진마늘' },
+      { name: '참기름', amount: 1, unit: '큰술', note: '불 끄기 직전', essential: false, coupangQuery: '통참깨 참기름' },
+    ],
+    steps: [
+      { order: 1, title: '고기 바짝 굽기', instruction: '달군 팬에 돼지고기와 대파 절반을 넣고 센 불에서 4분간 노릇하게 볶아 기름을 냅니다.', timerSeconds: 240, timestampSeconds: 70, tip: '고기가 겉면이 노릇해야 양념을 넣었을 때 물이 생기지 않습니다.' },
+      { order: 2, title: '설탕 먼저 코팅하기', instruction: '설탕을 먼저 넣고 1분간 볶아 고기에 윤기와 은은한 불향 베이스를 입힙니다.', timerSeconds: 60, timestampSeconds: 145, tip: '설탕을 간장보다 먼저 넣어야 단맛이 고기에 깊게 배어듭니다.' },
+      { order: 3, title: '양념·채소 한꺼번에 볶기', instruction: '고추장, 고춧가루, 진간장, 다진 마늘, 양파를 넣고 물 3큰술을 둘러 중강불에서 3분간 볶습니다.', timerSeconds: 180, timestampSeconds: 215, tip: '팬 가장자리에 간장을 살짝 태우듯 두르면 불맛이 살아납니다.' },
+      { order: 4, title: '남은 대파와 참기름 마무리', instruction: '남은 대파와 참기름을 넣고 30초만 빠르게 뒤적인 뒤 접시에 담습니다.', timerSeconds: 30, timestampSeconds: 300, tip: '양배추 쌈이나 상추를 곁들이면 궁합이 최고입니다.' },
+    ],
+    sourceType: 'curated',
+    isPublic: true,
+    createdAt: '2026-12-01T00:01:00.000Z',
+  },
+  {
+    videoId: 'ojDFWk3lqCg',
+    youtubeUrl: 'https://www.youtube.com/watch?v=ojDFWk3lqCg',
+    title: '중화풍 황금 대파 계란볶음밥',
+    channelName: '백종원의 요리비책',
+    thumbnailUrl: 'https://i.ytimg.com/vi/ojDFWk3lqCg/hqdefault.jpg',
+    summary: '파기름과 스크램블 에그에 간장을 팬 가장자리에서 태워 중식당 불향을 7분 만에 구현합니다.',
+    baseServings: 1,
+    prepMinutes: 10,
+    difficulty: '쉬움',
+    category: '중식',
+    ingredients: [
+      { name: '식은 밥', amount: 1, unit: '공기', note: '210g 기준, 살짝 식힌 밥', essential: true, coupangQuery: '햇반 즉석밥' },
+      { name: '계란', amount: 2, unit: '개', note: '', essential: true, coupangQuery: '신선 특란 계란' },
+      { name: '대파', amount: 0.5, unit: '대', note: '송송 썰기', essential: true, coupangQuery: '대파' },
+      { name: '식용유', amount: 2.5, unit: '큰술', note: '넉넉히 둘러야 안 눌어붙음', essential: true, coupangQuery: '식용유' },
+      { name: '진간장', amount: 1, unit: '큰술', note: '팬 가장자리에 태우기', essential: true, coupangQuery: '진간장' },
+      { name: '소금', amount: 0.25, unit: '작은술', note: '취향껏 조절', essential: true, coupangQuery: '꽃소금' },
+    ],
+    steps: [
+      { order: 1, title: '파기름 향 끌어올리기', instruction: '팬에 식용유와 송송 썬 대파를 넣고 중불에서 1분 30초간 볶아 파향이 진하게 올라오게 합니다.', timerSeconds: 90, timestampSeconds: 95, tip: '대파가 노릇해지기 직전에 계란을 넣어야 타지 않습니다.' },
+      { order: 2, title: '계란 스크램블 만들기', instruction: '대파를 한쪽으로 밀고 계란 2개를 깨 넣어 40초간 젓가락으로 빠르게 저어 몽글몽글 익힙니다.', timerSeconds: 40, timestampSeconds: 160, tip: '계란이 80% 익었을 때 밥을 넣어야 고슬고슬합니다.' },
+      { order: 3, title: '간장 태우고 밥 고슬고슬 볶기', instruction: '빈 팬 바닥에 진간장을 부어 10초간 지글지글 끓인 뒤 밥과 소금을 넣고 센 불에서 2분간 볶습니다.', timerSeconds: 120, timestampSeconds: 225, tip: '국자 등면으로 밥알을 누르며 풀면 뭉치지 않습니다.' },
+    ],
+    sourceType: 'curated',
+    isPublic: true,
+    createdAt: '2026-12-01T00:02:00.000Z',
+  },
+  {
+    videoId: 'lesGan3G8b0',
+    youtubeUrl: 'https://www.youtube.com/watch?v=lesGan3G8b0',
+    title: '셰프 스타일 유화 알리오 올리오',
+    channelName: '나폴리맛피아 레시피',
+    thumbnailUrl: 'https://i.ytimg.com/vi/lesGan3G8b0/hqdefault.jpg',
+    summary: '마늘을 약불에서 천천히 콩피하듯 익히고 면수 전분으로 크리미한 유화 소스를 만드는 정통 파스타.',
+    baseServings: 1,
+    prepMinutes: 18,
+    difficulty: '보통',
+    category: '양식',
+    ingredients: [
+      { name: '스파게티 면', amount: 100, unit: 'g', note: '브론즈 다이 면 추천', essential: true, coupangQuery: '데체코 스파게티 파스타면' },
+      { name: '통마늘', amount: 6, unit: '쪽', note: '편 썰기 + 2쪽 다지기', essential: true, coupangQuery: '깐마늘' },
+      { name: '엑스트라버진 올리브오일', amount: 4, unit: '큰술', note: '넉넉하게 사용', essential: true, coupangQuery: '엑스트라버진 올리브오일' },
+      { name: '페페론치노', amount: 3, unit: '개', note: '손으로 부수기', essential: true, coupangQuery: '페페론치노 홀' },
+      { name: '굵은 소금', amount: 1, unit: '큰술', note: '면수 1L당 1큰술', essential: true, coupangQuery: '천일염 굵은소금' },
+      { name: '이탈리안 파슬리', amount: 1, unit: '큰술', note: '다져서 마무리', essential: false, coupangQuery: '생 파슬리' },
+    ],
+    steps: [
+      { order: 1, title: '면수 끓이고 파스타 삶기', instruction: '끓는 물 1L에 소금 1큰술을 넣고 스파게티 면을 포장 표기보다 2분 덜(약 7분) 삶습니다.', timerSeconds: 420, timestampSeconds: 110, tip: '면수 간이 살짝 짭짤해야 파스타 속까지 간이 뱁니다.' },
+      { order: 2, title: '약불 마늘 오일 추출', instruction: '차가운 팬에 올리브오일과 편마늘을 넣고 약불에서 3분간 기포가 보글보글 올라올 정도로만 천천히 익힙니다.', timerSeconds: 180, timestampSeconds: 210, tip: '마늘이 갈색으로 타면 쓴맛이 나므로 연한 황금색에서 멈추세요.' },
+      { order: 3, title: '면수로 에멀전(유화) 만들기', instruction: '페페론치노와 면수 1국자를 팬에 넣고 강하게 흔들어 뽀얗고 걸쭉한 오일 소스를 1분간 만듭니다.', timerSeconds: 60, timestampSeconds: 310, tip: '불을 살짝 줄인 뒤 면수를 넣어야 기름이 튀지 않습니다.' },
+      { order: 4, title: '만테까레(면 코팅) 마무리', instruction: '건져낸 면과 올리브오일 1큰술, 파슬리를 넣고 1분 30초간 빠르게 볶아 소스를 면에 착 감기게 합니다.', timerSeconds: 90, timestampSeconds: 390, tip: '불을 끄고 생 올리브오일을 한 바퀴 두르면 향이 폭발합니다.' },
+    ],
+    sourceType: 'curated',
+    isPublic: true,
+    createdAt: '2026-12-01T00:03:00.000Z',
+  },
+];
+
+let seedPromise = null;
+async function ensureCuratedRecipesSeeded() {
+  if (!seedPromise) {
+    seedPromise = (async () => {
+      try {
+        const snap = await db.collection('recipes').limit(1).get();
+        if (!snap.empty) return;
+        const batch = db.batch();
+        for (const recipe of CURATED_RECIPES) {
+          batch.set(db.collection('recipes').doc(recipe.videoId), recipe);
+        }
+        await batch.commit();
+      } catch (err) {
+        console.error('Curated recipe seed failed:', err?.message || err);
+        seedPromise = null;
+      }
+    })();
+  }
+  return seedPromise;
+}
+
+function extractYouTubeVideoId(input) {
+  if (!input || typeof input !== 'string') return null;
+  const trimmed = input.trim();
+  if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed;
+  try {
+    const u = new URL(trimmed.startsWith('http') ? trimmed : `https://${trimmed}`);
+    const host = u.hostname.replace(/^www\./, '').replace(/^m\./, '');
+    if (host === 'youtu.be') {
+      const id = u.pathname.split('/').filter(Boolean)[0];
+      return id && /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : null;
+    }
+    if (host === 'youtube.com' || host === 'youtube-nocookie.com') {
+      const v = u.searchParams.get('v');
+      if (v && /^[a-zA-Z0-9_-]{11}$/.test(v)) return v;
+      const parts = u.pathname.split('/').filter(Boolean);
+      if (['shorts', 'embed', 'live'].includes(parts[0]) && parts[1] && /^[a-zA-Z0-9_-]{11}$/.test(parts[1])) {
+        return parts[1];
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+async function fetchYouTubeOEmbed(videoId) {
+  const canonicalUrl = `https://www.youtube.com/watch?v=${videoId}`;
+  const fallback = {
+    title: '',
+    channelName: 'YouTube 요리 채널',
+    thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+  };
+  try {
+    const res = await fetch(
+      `https://www.youtube.com/oembed?url=${encodeURIComponent(canonicalUrl)}&format=json`,
+      { signal: AbortSignal.timeout(5000) }
+    );
+    if (!res.ok) return fallback;
+    const data = await res.json();
+    return {
+      title: typeof data.title === 'string' ? data.title.slice(0, 140) : '',
+      channelName: typeof data.author_name === 'string' ? data.author_name.slice(0, 100) : fallback.channelName,
+      thumbnailUrl: typeof data.thumbnail_url === 'string' ? data.thumbnail_url.slice(0, 300) : fallback.thumbnailUrl,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+function clampString(val, maxLen, fallback = '') {
+  if (typeof val !== 'string') return fallback;
+  return val.trim().slice(0, maxLen) || fallback;
+}
+
+function normalizeRecipe(raw, videoId, oembed, sourceType) {
+  const canonicalUrl = `https://www.youtube.com/watch?v=${videoId}`;
+  const baseServings = Number(raw?.baseServings);
+  const prepMinutes = Number(raw?.prepMinutes);
+  const validDifficulties = ['쉬움', '보통', '도전'];
+  const difficulty = validDifficulties.includes(raw?.difficulty) ? raw.difficulty : '보통';
+
+  const ingredients = Array.isArray(raw?.ingredients)
+    ? raw.ingredients.slice(0, 40).map((item) => {
+        const parsedAmount = item?.amount === null || item?.amount === '' || item?.amount === undefined
+          ? null
+          : Number(item.amount);
+        return {
+          name: clampString(item?.name, 60, '재료'),
+          amount: Number.isFinite(parsedAmount) && parsedAmount >= 0 ? parsedAmount : null,
+          unit: clampString(item?.unit, 20, ''),
+          note: clampString(item?.note, 80, ''),
+          essential: item?.essential !== false,
+          coupangQuery: clampString(item?.coupangQuery || item?.name, 60, ''),
+        };
+      })
+    : [];
+
+  const steps = Array.isArray(raw?.steps)
+    ? raw.steps.slice(0, 30).map((step, idx) => {
+        const timerSec = Number(step?.timerSeconds);
+        const tsSec = Number(step?.timestampSeconds);
+        return {
+          order: idx + 1,
+          title: clampString(step?.title, 60, `단계 ${idx + 1}`),
+          instruction: clampString(step?.instruction, 280, ''),
+          timerSeconds: Number.isFinite(timerSec) && timerSec > 0 ? Math.min(Math.round(timerSec), 14400) : null,
+          timestampSeconds: Number.isFinite(tsSec) && tsSec >= 0 ? Math.min(Math.round(tsSec), 36000) : null,
+          tip: clampString(step?.tip, 160, ''),
+        };
+      }).filter((s) => s.instruction.length > 0)
+    : [];
+
+  return {
+    videoId,
+    youtubeUrl: canonicalUrl,
+    title: clampString(raw?.title, 140, oembed.title || '유튜브 요리 레시피'),
+    channelName: clampString(raw?.channelName, 100, oembed.channelName),
+    thumbnailUrl: oembed.thumbnailUrl,
+    summary: clampString(raw?.summary, 300, '유튜브 영상에서 추출한 실전 요리 가이드입니다.'),
+    baseServings: Number.isFinite(baseServings) && baseServings >= 0.5 && baseServings <= 20 ? baseServings : 2,
+    prepMinutes: Number.isFinite(prepMinutes) && Math.round(prepMinutes) >= 1 && prepMinutes <= 480 ? Math.round(prepMinutes) : 20,
+    difficulty,
+    category: clampString(raw?.category, 40, '한식'),
+    ingredients,
+    steps,
+    sourceType,
+    isPublic: true,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+const RECIPE_RESPONSE_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    title: { type: 'STRING', description: '간결하고 명확한 한국어 요리 이름' },
+    summary: { type: 'STRING', description: '잡담 없이 요리의 핵심 맛 포인트 1문장 요약' },
+    baseServings: { type: 'NUMBER', description: '영상 기준 인분 수 (예: 1, 2, 3)' },
+    prepMinutes: { type: 'NUMBER', description: '총 예상 조리 시간(분)' },
+    difficulty: { type: 'STRING', enum: ['쉬움', '보통', '도전'] },
+    category: { type: 'STRING', description: '한식, 양식, 중식, 일식, 분식, 다이어트, 디저트 중 하나' },
+    ingredients: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          name: { type: 'STRING', description: '재료명' },
+          amount: { type: 'NUMBER', nullable: true, description: '계량 숫자 (약간/적당량이면 null)' },
+          unit: { type: 'STRING', description: '단위 (g, ml, 큰술, 작은술, 개, 컵, 약간 등)' },
+          note: { type: 'STRING', description: '손질법 또는 대체 팁 (없으면 빈 문자열)' },
+          essential: { type: 'BOOLEAN', description: '필수 재료면 true, 선택 재료면 false' },
+          coupangQuery: { type: 'STRING', description: '쿠팡 검색에 적합한 간결한 상품 키워드 (물 등 구매 불필요 시 빈 문자열)' },
+        },
+        required: ['name', 'unit', 'essential'],
+      },
+    },
+    steps: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          order: { type: 'NUMBER' },
+          title: { type: 'STRING', description: '단계 짧은 제목 (15자 이내)' },
+          instruction: { type: 'STRING', description: '요리하면서 한눈에 읽는 간결한 1~2문장 지시사항' },
+          timerSeconds: { type: 'NUMBER', nullable: true, description: '끓이기/볶기/삶기 등 대기 시간이 있으면 초 단위 숫자, 없으면 null' },
+          timestampSeconds: { type: 'NUMBER', nullable: true, description: '영상에서 해당 조리 단계가 시작되는 대략적인 초(seconds), 모르면 null' },
+          tip: { type: 'STRING', description: '실패 방지 한 줄 팁 (없으면 빈 문자열)' },
+        },
+        required: ['order', 'title', 'instruction'],
+      },
+    },
+  },
+  required: ['title', 'summary', 'baseServings', 'prepMinutes', 'difficulty', 'category', 'ingredients', 'steps'],
+};
+
+const app = express();
+app.use(express.json({ limit: '1mb' }));
+
+app.get('/api/health', async (_req, res) => {
+  res.json({
+    status: 'ok',
+    hasServerGeminiKey: Boolean(process.env.GEMINI_API_KEY),
+  });
+});
+
+app.get('/api/recipes', async (_req, res) => {
+  try {
+    await ensureCuratedRecipesSeeded();
+    const snap = await db
+      .collection('recipes')
+      .where('isPublic', '==', true)
+      .limit(30)
+      .get();
+    const recipes = snap.docs
+      .map((d) => d.data())
+      .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+    res.json({ recipes });
+  } catch (err) {
+    console.error('GET /api/recipes error:', err);
+    res.status(500).json({ message: '레시피 목록을 불러오지 못했습니다.' });
+  }
+});
+
+app.get('/api/recipes/:videoId', async (req, res) => {
+  const videoId = extractYouTubeVideoId(req.params.videoId);
+  if (!videoId) {
+    return res.status(400).json({ message: '올바른 유튜브 영상 ID가 아닙니다.' });
+  }
+  try {
+    await ensureCuratedRecipesSeeded();
+    const doc = await db.collection('recipes').doc(videoId).get();
+    if (!doc.exists || doc.data()?.isPublic !== true) {
+      return res.status(404).json({ message: '아직 분석되지 않은 레시피입니다.' });
+    }
+    res.json({ recipe: doc.data() });
+  } catch (err) {
+    console.error('GET /api/recipes/:videoId error:', err);
+    res.status(500).json({ message: '레시피를 조회하지 못했습니다.' });
+  }
+});
+
+app.post('/api/analyze', async (req, res) => {
+  try {
+    await ensureCuratedRecipesSeeded();
+    const { youtubeUrl, rawText, model, forceRefresh } = req.body || {};
+    const videoId = extractYouTubeVideoId(youtubeUrl);
+    if (!videoId) {
+      return res.status(400).json({
+        code: 'INVALID_URL',
+        message: '유효한 유튜브 영상 또는 쇼츠 링크를 입력해 주세요.',
+      });
+    }
+
+    const existingDoc = await db.collection('recipes').doc(videoId).get();
+    if (existingDoc.exists && !forceRefresh) {
+      return res.json({
+        recipe: existingDoc.data(),
+        cached: true,
+        usage: {
+          model: 'cache',
+          promptTokens: 0,
+          outputTokens: 0,
+          estimatedCostKrw: 0,
+        },
+      });
+    }
+
+    const headerKey = typeof req.headers['x-gemini-api-key'] === 'string'
+      ? req.headers['x-gemini-api-key'].trim()
+      : '';
+    const apiKey = headerKey || (process.env.GEMINI_API_KEY || '').trim();
+    if (!apiKey) {
+      return res.status(400).json({
+        code: 'MISSING_API_KEY',
+        message: '신규 영상 분석에는 Gemini API 키가 필요합니다. 상단 [API 키] 버튼에 Google AI Studio 키를 입력해 주세요.',
+      });
+    }
+
+    const selectedModel = ALLOWED_MODELS[model] ? model : 'gemini-2.5-flash-lite';
+    const oembed = await fetchYouTubeOEmbed(videoId);
+    const canonicalUrl = `https://www.youtube.com/watch?v=${videoId}`;
+    const trimmedRawText = typeof rawText === 'string' ? rawText.trim().slice(0, 15000) : '';
+    const useTextOnly = trimmedRawText.length >= 25;
+
+    const instructionPrompt = [
+      '당신은 유튜브 요리 영상에서 잡담, 광고, 인트로를 모두 걷어내고 주방에서 스마트폰으로 바로 보며 요리할 수 있는 실전 요리 레시피로 정리하는 전문 셰프 어시스턴트입니다.',
+      `참고 영상 제목: ${oembed.title || '(알 수 없음)'}`,
+      `참고 채널명: ${oembed.channelName}`,
+      '규칙:',
+      '1. 모든 텍스트는 자연스러운 한국어로 작성하세요.',
+      '2. 재료 계량(amount)은 인분 조절이 가능하도록 숫자(예: 0.5, 1, 200)와 단위(unit)를 분리하세요. 약간/적당량만 amount를 null로 두세요.',
+      '3. 조리 단계(steps)는 주방에서 한눈에 읽을 수 있도록 1~2문장으로 핵심 동작·불 세기·시간을 명확히 적으세요.',
+      '4. 끓이기, 볶기, 삶기, 재우기, 오븐/에어프라이어 등 대기 시간이 언급되면 반드시 timerSeconds(초)를 채우세요.',
+      '5. 영상에서 각 단계가 시작되는 시점(timestampSeconds)을 초 단위로 추정해 채우세요.',
+    ].join('\n');
+
+    const parts = useTextOnly
+      ? [
+          {
+            text: `${instructionPrompt}\n\n아래는 사용자가 제공한 영상 설명란/자막/레시피 텍스트입니다. 이를 바탕으로 정확한 JSON 레시피를 추출하세요:\n\n${trimmedRawText}`,
+          },
+        ]
+      : [
+          {
+            fileData: {
+              fileUri: canonicalUrl,
+              mimeType: 'video/mp4',
+            },
+          },
+          { text: instructionPrompt },
+        ];
+
+    const geminiRes = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${selectedModel}:generateContent`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts }],
+          generationConfig: {
+            temperature: 0.2,
+            responseMimeType: 'application/json',
+            responseSchema: RECIPE_RESPONSE_SCHEMA,
+          },
+        }),
+        signal: AbortSignal.timeout(90000),
+      }
+    );
+
+    const geminiJson = await geminiRes.json().catch(() => ({}));
+    if (!geminiRes.ok) {
+      const errMsg = geminiJson?.error?.message || `Gemini API 오류 (${geminiRes.status})`;
+      return res.status(geminiRes.status === 400 || geminiRes.status === 401 || geminiRes.status === 403 ? 400 : 502).json({
+        code: 'GEMINI_ERROR',
+        message: `분석에 실패했습니다: ${errMsg}`,
+      });
+    }
+
+    const candidateText = geminiJson?.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!candidateText) {
+      return res.status(502).json({
+        code: 'EMPTY_RESPONSE',
+        message: '영상에서 레시피 정보를 추출하지 못했습니다. 설명란 텍스트를 함께 붙여넣어 다시 시도해 보세요.',
+      });
+    }
+
+    let parsed;
+    try {
+      parsed = JSON.parse(candidateText);
+    } catch {
+      return res.status(502).json({
+        code: 'PARSE_ERROR',
+        message: 'AI 응답을 레시피 형식으로 변환하지 못했습니다. 다시 시도해 주세요.',
+      });
+    }
+
+    const recipe = normalizeRecipe(
+      parsed,
+      videoId,
+      oembed,
+      useTextOnly ? 'gemini_text' : 'gemini_video'
+    );
+
+    if (recipe.steps.length === 0) {
+      return res.status(422).json({
+        code: 'NO_STEPS',
+        message: '조리 순서를 찾지 못했습니다. 요리 영상 링크가 맞는지 확인하거나 설명란 텍스트를 함께 입력해 주세요.',
+      });
+    }
+
+    await db.collection('recipes').doc(videoId).set(recipe);
+
+    const promptTokens = Number(geminiJson?.usageMetadata?.promptTokenCount || 0);
+    const outputTokens = Number(geminiJson?.usageMetadata?.candidatesTokenCount || 0);
+    const pricing = ALLOWED_MODELS[selectedModel];
+    const usdCost =
+      (promptTokens / 1_000_000) * pricing.inputPerMillion +
+      (outputTokens / 1_000_000) * pricing.outputPerMillion;
+    const estimatedCostKrw = Math.round(usdCost * 1400 * 10) / 10;
+
+    res.json({
+      recipe,
+      cached: false,
+      usage: {
+        model: selectedModel,
+        promptTokens,
+        outputTokens,
+        estimatedCostKrw,
+      },
+    });
+  } catch (err) {
+    console.error('POST /api/analyze error:', err);
+    res.status(500).json({
+      code: 'SERVER_ERROR',
+      message: '레시피 분석 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.',
+    });
+  }
+});
+
+const distDir = path.join(__dirname, 'dist');
+if (fs.existsSync(distDir)) {
+  app.use(express.static(distDir));
+  app.use((req, res, next) => {
+    if (req.method === 'GET' && !req.path.startsWith('/api/')) {
+      return res.sendFile(path.join(distDir, 'index.html'));
+    }
+    return next();
+  });
+}
+
+const PORT = Number(process.env.PORT) || 8080;
+const HOST = process.env.K_SERVICE ? '0.0.0.0' : '127.0.0.1';
+
+app.listen(PORT, HOST, () => {
+  console.log(`CookCut server listening at http://localhost:${PORT}`);
+});

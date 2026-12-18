@@ -1,0 +1,70 @@
+export interface Ingredient {
+  name: string;
+  amount: number | null;
+  unit: string;
+  note: string;
+  essential: boolean;
+  coupangQuery: string;
+}
+
+export interface CookingStep {
+  order: number;
+  title: string;
+  instruction: string;
+  timerSeconds: number | null;
+  timestampSeconds: number | null;
+  tip: string;
+}
+
+export interface Recipe {
+  videoId: string;
+  youtubeUrl: string;
+  title: string;
+  channelName: string;
+  thumbnailUrl: string;
+  summary: string;
+  baseServings: number;
+  prepMinutes: number;
+  difficulty: '쉬움' | '보통' | '도전';
+  category: string;
+  ingredients: Ingredient[];
+  steps: CookingStep[];
+  sourceType: 'gemini_video' | 'gemini_text' | 'curated';
+  isPublic: boolean;
+  createdAt: string;
+}
+
+export interface SavedRecipe {
+  id: string;
+  ownerId: string;
+  videoId: string;
+  recipeTitle: string;
+  thumbnailUrl: string;
+  channelName: string;
+  category: string;
+  prepMinutes: number;
+  customServings: number;
+  checkedIngredients: string[];
+  completedSteps: number[];
+  personalMemo: string;
+  cookCount: number;
+  recipeSnapshot: Recipe;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ActiveTimer {
+  id: string;
+  label: string;
+  totalSeconds: number;
+  remainingSeconds: number;
+  running: boolean;
+  finished: boolean;
+}
+
+export interface AnalyzeUsage {
+  model: string;
+  promptTokens: number;
+  outputTokens: number;
+  estimatedCostKrw: number;
+}

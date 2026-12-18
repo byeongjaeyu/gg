@@ -1,0 +1,139 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// 1. Collection recipes (ID: 11-char YouTube videoId)
+//    Server-owned public cache written via Firebase Admin SDK.
+//    Fields: videoId (string, 11 chars), youtubeUrl (string <= 200), title (string <= 140),
+//    channelName (string <= 100), thumbnailUrl (string <= 300), summary (string <= 300),
+//    baseServings (number), prepMinutes (number), difficulty (string), category (string <= 40),
+//    ingredients (list <= 40), steps (list <= 30), sourceType (string), isPublic (bool), createdAt (string).
+//
+// 2. Collection savedRecipes (ID: "{uid}_{videoId}")
+//    Per-user cookbook preserving cooking mode state and personal memo.
+//    Fields: ownerId (string, immutable, == auth.uid), videoId (string, immutable, 11 chars),
+//    recipeTitle (string <= 140), thumbnailUrl (string <= 300), channelName (string <= 100),
+//    category (string <= 40), prepMinutes (number 1..480), customServings (number 0.5..20),
+//    checkedIngredients (list <= 50), completedSteps (list <= 40), personalMemo (string <= 500),
+//    cookCount (number 0..10000), recipeSnapshot (validated map), createdAt (string, immutable),
+//    updatedAt (string <= 40).
+//
+// Access Matrix:
+// - recipes/{videoId}: get/list -> public when resource.data.isPublic == true; create/update/delete -> denied (Admin SDK only).
+// - savedRecipes/{savedId}: get/list/delete -> owner only (resource.data.ownerId == request.auth.uid);
+//   create -> authenticated owner with deterministic ID "{uid}_{videoId}" and valid schema;
+//   update -> authenticated owner with immutable ownerId/videoId/createdAt and valid schema.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidUrl(url) {
+      return url is string && url.size() >= 10 && url.size() <= 300
+        && (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    function isValidVideoId(id) {
+      return id is string && id.size() == 11 && id.matches("^[a-zA-Z0-9_-]{11}$");
+    }
+
+    function isValidIsoTimestamp(ts) {
+      return ts is string && ts.size() >= 10 && ts.size() <= 40;
+    }
+
+    function isValidRecipeSnapshot(snap, expectedVideoId) {
+      return snap is map
+        && hasRequiredFields(snap, [
+          'videoId', 'youtubeUrl', 'title', 'channelName', 'thumbnailUrl',
+          'summary', 'baseServings', 'prepMinutes', 'difficulty', 'category',
+          'ingredients', 'steps', 'sourceType', 'isPublic', 'createdAt'
+        ])
+        && hasOnlyAllowedFields(snap, [
+          'videoId', 'youtubeUrl', 'title', 'channelName', 'thumbnailUrl',
+          'summary', 'baseServings', 'prepMinutes', 'difficulty', 'category',
+          'ingredients', 'steps', 'sourceType', 'isPublic', 'createdAt'
+        ])
+        && snap.videoId == expectedVideoId
+        && isValidVideoId(snap.videoId)
+        && isValidUrl(snap.youtubeUrl)
+        && snap.title is string && snap.title.size() >= 1 && snap.title.size() <= 140
+        && snap.channelName is string && snap.channelName.size() >= 1 && snap.channelName.size() <= 100
+        && isValidUrl(snap.thumbnailUrl)
+        && snap.summary is string && snap.summary.size() <= 300
+        && snap.baseServings is number && snap.baseServings >= 0.5 && snap.baseServings <= 20
+        && snap.prepMinutes is number && snap.prepMinutes >= 1 && snap.prepMinutes <= 480
+        && snap.difficulty is string && snap.difficulty in ['쉬움', '보통', '도전']
+        && snap.category is string && snap.category.size() >= 1 && snap.category.size() <= 40
+        && snap.ingredients is list && snap.ingredients.size() <= 40
+        && snap.steps is list && snap.steps.size() >= 1 && snap.steps.size() <= 30
+        && snap.sourceType is string && snap.sourceType in ['gemini_video', 'gemini_text', 'curated']
+        && snap.isPublic is bool
+        && isValidIsoTimestamp(snap.createdAt);
+    }
+
+    function isValidSavedRecipe(data) {
+      return hasRequiredFields(data, [
+          'ownerId', 'videoId', 'recipeTitle', 'thumbnailUrl', 'channelName',
+          'category', 'prepMinutes', 'customServings', 'checkedIngredients',
+          'completedSteps', 'personalMemo', 'cookCount', 'recipeSnapshot',
+          'createdAt', 'updatedAt'
+        ])
+        && hasOnlyAllowedFields(data, [
+          'ownerId', 'videoId', 'recipeTitle', 'thumbnailUrl', 'channelName',
+          'category', 'prepMinutes', 'customServings', 'checkedIngredients',
+          'completedSteps', 'personalMemo', 'cookCount', 'recipeSnapshot',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && isValidVideoId(data.videoId)
+        && data.recipeTitle is string && data.recipeTitle.size() >= 1 && data.recipeTitle.size() <= 140
+        && isValidUrl(data.thumbnailUrl)
+        && data.channelName is string && data.channelName.size() >= 1 && data.channelName.size() <= 100
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 40
+        && data.prepMinutes is number && data.prepMinutes >= 1 && data.prepMinutes <= 480
+        && data.customServings is number && data.customServings >= 0.5 && data.customServings <= 20
+        && data.checkedIngredients is list && data.checkedIngredients.size() <= 50
+        && data.completedSteps is list && data.completedSteps.size() <= 40
+        && data.personalMemo is string && data.personalMemo.size() <= 500
+        && data.cookCount is number && data.cookCount >= 0 && data.cookCount <= 10000
+        && isValidRecipeSnapshot(data.recipeSnapshot, data.videoId)
+        && isValidIsoTimestamp(data.createdAt)
+        && isValidIsoTimestamp(data.updatedAt);
+    }
+
+    match /recipes/{videoId} {
+      allow get, list: if resource.data.isPublic == true;
+      allow create, update, delete: if false;
+    }
+
+    match /savedRecipes/{savedId} {
+      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && savedId == request.auth.uid + '_' + request.resource.data.videoId
+        && isValidSavedRecipe(request.resource.data);
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && areImmutableFieldsUnchanged(['ownerId', 'videoId', 'createdAt'])
+        && isValidSavedRecipe(request.resource.data);
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

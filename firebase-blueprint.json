@@ -1,0 +1,203 @@
+{
+  "entities": {
+    "Recipe": {
+      "title": "Recipe",
+      "description": "Public cached cooking recipe extracted from a YouTube video for Cooking Mode.",
+      "type": "object",
+      "properties": {
+        "videoId": {
+          "type": "string",
+          "description": "11-character YouTube video identifier.",
+          "maxLength": 20,
+          "pattern": "^[a-zA-Z0-9_-]{11}$"
+        },
+        "youtubeUrl": {
+          "type": "string",
+          "description": "Canonical YouTube watch URL.",
+          "maxLength": 200
+        },
+        "title": {
+          "type": "string",
+          "description": "Dish title.",
+          "maxLength": 140
+        },
+        "channelName": {
+          "type": "string",
+          "description": "YouTube channel or creator name.",
+          "maxLength": 100
+        },
+        "thumbnailUrl": {
+          "type": "string",
+          "description": "YouTube thumbnail URL.",
+          "maxLength": 300
+        },
+        "summary": {
+          "type": "string",
+          "description": "One-line dish summary and key cooking tip.",
+          "maxLength": 300
+        },
+        "baseServings": {
+          "type": "number",
+          "description": "Default serving count from the video."
+        },
+        "prepMinutes": {
+          "type": "number",
+          "description": "Estimated total cooking time in minutes."
+        },
+        "difficulty": {
+          "type": "string",
+          "description": "Cooking difficulty label.",
+          "maxLength": 20
+        },
+        "category": {
+          "type": "string",
+          "description": "Cuisine or meal category.",
+          "maxLength": 40
+        },
+        "ingredients": {
+          "type": "array",
+          "description": "Structured list of ingredients with scalable quantities and shopping query."
+        },
+        "steps": {
+          "type": "array",
+          "description": "One-line actionable cooking steps with optional timerSeconds and timestampSeconds."
+        },
+        "sourceType": {
+          "type": "string",
+          "description": "How the recipe was generated (gemini_video, gemini_text, curated).",
+          "maxLength": 30
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Whether the cached recipe is publicly readable."
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO 8601 creation timestamp.",
+          "maxLength": 40
+        }
+      },
+      "required": [
+        "videoId",
+        "youtubeUrl",
+        "title",
+        "channelName",
+        "thumbnailUrl",
+        "summary",
+        "baseServings",
+        "prepMinutes",
+        "difficulty",
+        "category",
+        "ingredients",
+        "steps",
+        "sourceType",
+        "isPublic",
+        "createdAt"
+      ]
+    },
+    "SavedRecipe": {
+      "title": "SavedRecipe",
+      "description": "A user's saved recipe in their personal cookbook preserving cooking mode state, preferred servings, checklist, and personal memo.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user who saved the recipe.",
+          "maxLength": 128
+        },
+        "videoId": {
+          "type": "string",
+          "description": "11-character YouTube video identifier.",
+          "maxLength": 20,
+          "pattern": "^[a-zA-Z0-9_-]{11}$"
+        },
+        "recipeTitle": {
+          "type": "string",
+          "description": "Saved dish title.",
+          "maxLength": 140
+        },
+        "thumbnailUrl": {
+          "type": "string",
+          "description": "YouTube thumbnail URL.",
+          "maxLength": 300
+        },
+        "channelName": {
+          "type": "string",
+          "description": "YouTube channel name.",
+          "maxLength": 100
+        },
+        "category": {
+          "type": "string",
+          "description": "Cuisine or meal category.",
+          "maxLength": 40
+        },
+        "prepMinutes": {
+          "type": "number",
+          "description": "Estimated total cooking time in minutes."
+        },
+        "customServings": {
+          "type": "number",
+          "description": "User's preferred serving multiplier saved for cooking mode."
+        },
+        "checkedIngredients": {
+          "type": "array",
+          "description": "Ingredient indices or names marked ready/owned in cooking mode."
+        },
+        "completedSteps": {
+          "type": "array",
+          "description": "Step order numbers checked off during cooking."
+        },
+        "personalMemo": {
+          "type": "string",
+          "description": "User's personal note for next time.",
+          "maxLength": 500
+        },
+        "cookCount": {
+          "type": "number",
+          "description": "How many times the user completed this dish."
+        },
+        "recipeSnapshot": {
+          "type": "object",
+          "description": "Complete cooking mode recipe snapshot so the user can reopen directly into cooking mode."
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO 8601 creation timestamp.",
+          "maxLength": 40
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO 8601 last update timestamp.",
+          "maxLength": 40
+        }
+      },
+      "required": [
+        "ownerId",
+        "videoId",
+        "recipeTitle",
+        "thumbnailUrl",
+        "channelName",
+        "category",
+        "prepMinutes",
+        "customServings",
+        "checkedIngredients",
+        "completedSteps",
+        "personalMemo",
+        "cookCount",
+        "recipeSnapshot",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/recipes/{videoId}": {
+      "schema": "Recipe",
+      "description": "Public cached recipes written by backend via Admin SDK and readable by all visitors."
+    },
+    "/savedRecipes/{savedId}": {
+      "schema": "SavedRecipe",
+      "description": "Per-user saved cookbook entries preserving full cooking mode state, owned by ownerId."
+    }
+  }
+}
