@@ -81,6 +81,12 @@ export function App() {
     }
   });
   const [hasServerKey, setHasServerKey] = useState<boolean>(false);
+  const [dailyQuota, setDailyQuota] = useState<{
+    used: number;
+    limit: number;
+    remaining: number;
+    perUserLimit: number;
+  } | null>(null);
   const [apiKeyModalOpen, setApiKeyModalOpen] = useState<boolean>(false);
   const [isSavingCookbook, setIsSavingCookbook] = useState<boolean>(false);
 
@@ -99,7 +105,10 @@ export function App() {
     fetch('/api/health')
       .then((r) => r.json())
       .then((d) => {
-        if (active) setHasServerKey(Boolean(d.hasServerGeminiKey));
+        if (active) {
+          setHasServerKey(Boolean(d.hasServerGeminiKey));
+          if (d.dailyQuota) setDailyQuota(d.dailyQuota);
+        }
       })
       .catch(() => {});
 
@@ -309,6 +318,10 @@ export function App() {
         return;
       }
 
+      if (data.dailyQuota) {
+        setDailyQuota(data.dailyQuota);
+      }
+
       if (data.recipe) {
         setPublicRecipes((prev) => {
           const without = prev.filter((r) => r.videoId !== data.recipe.videoId);
@@ -462,15 +475,17 @@ export function App() {
           </nav>
 
           <div className="header-actions">
-            <button
-              type="button"
-              className={`btn btn-ghost compact ${apiKey || hasServerKey ? 'key-ready' : ''}`}
-              onClick={() => setApiKeyModalOpen(true)}
-            >
-              <KeyRound size={15} />
-              <span className="hide-mobile">{apiKey ? 'API 키 등록됨' : 'API 키'}</span>
-              {(apiKey || hasServerKey) && <span className="status-dot" />}
-            </button>
+            {!hasServerKey && (
+              <button
+                type="button"
+                className={`btn btn-ghost compact ${apiKey ? 'key-ready' : ''}`}
+                onClick={() => setApiKeyModalOpen(true)}
+              >
+                <KeyRound size={15} />
+                <span className="hide-mobile">{apiKey ? 'API 키 등록됨' : 'API 키'}</span>
+                {apiKey && <span className="status-dot" />}
+              </button>
+            )}
 
             {authReady &&
               (user ? (
@@ -622,6 +637,13 @@ export function App() {
                         className="memo-textarea"
                       />
                     </div>
+                  )}
+
+                  {hasServerKey && dailyQuota && (
+                    <p className="field-hint" style={{ marginBottom: 0 }}>
+                      오늘 무료 신규 분석 <strong>{dailyQuota.remaining}/{dailyQuota.limit}</strong>건 남음
+                      (1인 하루 {dailyQuota.perUserLimit}편 · 이미 캐시된 레시피는 무제한)
+                    </p>
                   )}
 
                   {analyzeError && (

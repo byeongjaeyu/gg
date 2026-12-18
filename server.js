@@ -1,4 +1,5 @@
 import express from 'express';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +17,99 @@ const adminApp = getApps().length
   : initializeApp({ projectId: firebaseConfig.projectId });
 
 const db = getFirestore(adminApp, firebaseConfig.firestoreDatabaseId);
+
+const DAILY_GLOBAL_LIMIT = Math.max(1, Number(process.env.DAILY_GLOBAL_ANALYSIS_LIMIT) || 40);
+const DAILY_USER_LIMIT = Math.max(1, Number(process.env.DAILY_USER_ANALYSIS_LIMIT) || 3);
+
+function getKstDateKey() {
+  const kst = new Date(Date.now() + 9 * 60 * 60 * 1000);
+  return kst.toISOString().slice(0, 10);
+}
+
+function getClientKey(req) {
+  const fwd = typeof req.headers['x-forwarded-for'] === 'string'
+    ? req.headers['x-forwarded-for'].split(',')[0].trim()
+    : '';
+  const raw = fwd || req.socket?.remoteAddress || 'unknown';
+  return crypto.createHash('sha256').update(`cookcut:${raw}`).digest('hex').slice(0, 16);
+}
+
+async function getDailyQuotaSnapshot() {
+  const date = getKstDateKey();
+  try {
+    const snap = await db.collection('systemUsage').doc(`daily_${date}`).get();
+    const used = Number(snap.data()?.globalCount || 0);
+    return {
+      date,
+      used,
+      limit: DAILY_GLOBAL_LIMIT,
+      remaining: Math.max(0, DAILY_GLOBAL_LIMIT - used),
+      perUserLimit: DAILY_USER_LIMIT,
+    };
+  } catch {
+    return {
+      date,
+      used: 0,
+      limit: DAILY_GLOBAL_LIMIT,
+      remaining: DAILY_GLOBAL_LIMIT,
+      perUserLimit: DAILY_USER_LIMIT,
+    };
+  }
+}
+
+async function reserveDailyQuota(clientKey) {
+  const date = getKstDateKey();
+  const ref = db.collection('systemUsage').doc(`daily_${date}`);
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const data = snap.exists ? snap.data() : { date, globalCount: 0, clients: {} };
+    const globalCount = Number(data.globalCount || 0);
+    const clients = typeof data.clients === 'object' && data.clients !== null ? { ...data.clients } : {};
+    const clientCount = Number(clients[clientKey] || 0);
+
+    if (globalCount >= DAILY_GLOBAL_LIMIT) {
+      return { ok: false, reason: 'DAILY_GLOBAL_LIMIT', globalCount, clientCount };
+    }
+    if (clientCount >= DAILY_USER_LIMIT) {
+      return { ok: false, reason: 'DAILY_USER_LIMIT', globalCount, clientCount };
+    }
+
+    const nextGlobal = globalCount + 1;
+    const nextClient = clientCount + 1;
+    clients[clientKey] = nextClient;
+    tx.set(ref, {
+      date,
+      globalCount: nextGlobal,
+      clients,
+      updatedAt: new Date().toISOString(),
+    });
+    return { ok: true, date, globalCount: nextGlobal, clientCount: nextClient };
+  });
+}
+
+async function refundDailyQuota(date, clientKey) {
+  const ref = db.collection('systemUsage').doc(`daily_${date}`);
+  try {
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists) return;
+      const data = snap.data() || {};
+      const globalCount = Math.max(0, Number(data.globalCount || 0) - 1);
+      const clients = typeof data.clients === 'object' && data.clients !== null ? { ...data.clients } : {};
+      if (clients[clientKey]) {
+        clients[clientKey] = Math.max(0, Number(clients[clientKey]) - 1);
+      }
+      tx.set(ref, {
+        ...data,
+        globalCount,
+        clients,
+        updatedAt: new Date().toISOString(),
+      });
+    });
+  } catch (err) {
+    console.error('Quota refund failed:', err?.message || err);
+  }
+}
 
 const ALLOWED_MODELS = {
   'gemini-2.5-flash-lite': { inputPerMillion: 0.1, outputPerMillion: 0.4 },
@@ -325,9 +419,11 @@ const app = express();
 app.use(express.json({ limit: '1mb' }));
 
 app.get('/api/health', async (_req, res) => {
+  const dailyQuota = await getDailyQuotaSnapshot();
   res.json({
     status: 'ok',
     hasServerGeminiKey: Boolean(process.env.GEMINI_API_KEY),
+    dailyQuota,
   });
 });
 
@@ -368,6 +464,8 @@ app.get('/api/recipes/:videoId', async (req, res) => {
 });
 
 app.post('/api/analyze', async (req, res) => {
+  let reservedDate = null;
+  let reservedClientKey = null;
   try {
     await ensureCuratedRecipesSeeded();
     const { youtubeUrl, rawText, model, forceRefresh } = req.body || {};
@@ -396,12 +494,32 @@ app.post('/api/analyze', async (req, res) => {
     const headerKey = typeof req.headers['x-gemini-api-key'] === 'string'
       ? req.headers['x-gemini-api-key'].trim()
       : '';
-    const apiKey = headerKey || (process.env.GEMINI_API_KEY || '').trim();
+    const serverKey = (process.env.GEMINI_API_KEY || '').trim();
+    const apiKey = headerKey || serverKey;
     if (!apiKey) {
       return res.status(400).json({
         code: 'MISSING_API_KEY',
         message: '신규 영상 분석에는 Gemini API 키가 필요합니다. 상단 [API 키] 버튼에 Google AI Studio 키를 입력해 주세요.',
       });
+    }
+
+    // Enforce global & per-visitor daily hard caps whenever server-owned key is used
+    const usingServerKey = !headerKey && Boolean(serverKey);
+    if (usingServerKey) {
+      const clientKey = getClientKey(req);
+      const quota = await reserveDailyQuota(clientKey);
+      if (!quota.ok) {
+        const msg =
+          quota.reason === 'DAILY_GLOBAL_LIMIT'
+            ? `오늘의 무료 신규 영상 분석 한도(${DAILY_GLOBAL_LIMIT}건)가 모두 소진되었습니다. 내일 자정(KST)에 초기화되며, 이미 분석된 캐시 레시피는 무제한으로 보실 수 있습니다.`
+            : `하루 최대 ${DAILY_USER_LIMIT}편의 신규 영상만 분석할 수 있습니다. 내일 자정(KST)에 초기화되며, 캐시된 레시피는 무제한 무료입니다.`;
+        return res.status(429).json({
+          code: quota.reason,
+          message: msg,
+        });
+      }
+      reservedDate = quota.date;
+      reservedClientKey = clientKey;
     }
 
     const selectedModel = ALLOWED_MODELS[model] ? model : 'gemini-2.5-flash-lite';
@@ -460,6 +578,10 @@ app.post('/api/analyze', async (req, res) => {
 
     const geminiJson = await geminiRes.json().catch(() => ({}));
     if (!geminiRes.ok) {
+      if (reservedDate && reservedClientKey) {
+        await refundDailyQuota(reservedDate, reservedClientKey);
+        reservedDate = null;
+      }
       const errMsg = geminiJson?.error?.message || `Gemini API 오류 (${geminiRes.status})`;
       return res.status(geminiRes.status === 400 || geminiRes.status === 401 || geminiRes.status === 403 ? 400 : 502).json({
         code: 'GEMINI_ERROR',
@@ -469,6 +591,10 @@ app.post('/api/analyze', async (req, res) => {
 
     const candidateText = geminiJson?.candidates?.[0]?.content?.parts?.[0]?.text;
     if (!candidateText) {
+      if (reservedDate && reservedClientKey) {
+        await refundDailyQuota(reservedDate, reservedClientKey);
+        reservedDate = null;
+      }
       return res.status(502).json({
         code: 'EMPTY_RESPONSE',
         message: '영상에서 레시피 정보를 추출하지 못했습니다. 설명란 텍스트를 함께 붙여넣어 다시 시도해 보세요.',
@@ -479,6 +605,10 @@ app.post('/api/analyze', async (req, res) => {
     try {
       parsed = JSON.parse(candidateText);
     } catch {
+      if (reservedDate && reservedClientKey) {
+        await refundDailyQuota(reservedDate, reservedClientKey);
+        reservedDate = null;
+      }
       return res.status(502).json({
         code: 'PARSE_ERROR',
         message: 'AI 응답을 레시피 형식으로 변환하지 못했습니다. 다시 시도해 주세요.',
@@ -493,6 +623,10 @@ app.post('/api/analyze', async (req, res) => {
     );
 
     if (recipe.steps.length === 0) {
+      if (reservedDate && reservedClientKey) {
+        await refundDailyQuota(reservedDate, reservedClientKey);
+        reservedDate = null;
+      }
       return res.status(422).json({
         code: 'NO_STEPS',
         message: '조리 순서를 찾지 못했습니다. 요리 영상 링크가 맞는지 확인하거나 설명란 텍스트를 함께 입력해 주세요.',
@@ -508,10 +642,12 @@ app.post('/api/analyze', async (req, res) => {
       (promptTokens / 1_000_000) * pricing.inputPerMillion +
       (outputTokens / 1_000_000) * pricing.outputPerMillion;
     const estimatedCostKrw = Math.round(usdCost * 1400 * 10) / 10;
+    const dailyQuota = await getDailyQuotaSnapshot();
 
     res.json({
       recipe,
       cached: false,
+      dailyQuota,
       usage: {
         model: selectedModel,
         promptTokens,
@@ -520,6 +656,9 @@ app.post('/api/analyze', async (req, res) => {
       },
     });
   } catch (err) {
+    if (reservedDate && reservedClientKey) {
+      await refundDailyQuota(reservedDate, reservedClientKey);
+    }
     console.error('POST /api/analyze error:', err);
     res.status(500).json({
       code: 'SERVER_ERROR',
