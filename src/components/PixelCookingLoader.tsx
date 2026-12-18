@@ -136,11 +136,12 @@ export function PixelCookingLoader({ visible, dishHint }: PixelCookingLoaderProp
     const images = PRELOADED_BORI;
 
     let rafId = 0;
-    const startMs = performance.now();
+    let startMs: number | null = null;
 
     const render = (now: number) => {
-      const elapsed = (now - startMs) / 1000;
-      const tick = Math.floor(elapsed * 6); // crisp 6 FPS pixel animation step
+      if (startMs === null) startMs = now;
+      const elapsed = Math.max(0, (now - startMs) / 1000);
+      const tick = Math.max(0, Math.floor(elapsed * 6)); // crisp 6 FPS pixel animation step
       const W = canvas.width; // 240
       const H = canvas.height; // 132
 
