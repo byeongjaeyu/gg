@@ -92,6 +92,7 @@ export function CookingMode({
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
   const touchStartXRef = useRef<number | null>(null);
+  const stepStripRef = useRef<HTMLElement | null>(null);
 
   const totalSlides = recipe.steps.length + 2; // 0(재료) + N(단계) + last(완료)
   const finishSlideIndex = recipe.steps.length + 1;
@@ -99,6 +100,11 @@ export function CookingMode({
     slideIndex >= 1 && slideIndex <= recipe.steps.length
       ? recipe.steps[slideIndex - 1]
       : null;
+
+  useEffect(() => {
+    const activeBtn = stepStripRef.current?.querySelector<HTMLButtonElement>('.fs-step-dot.is-current');
+    activeBtn?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+  }, [slideIndex, viewMode]);
 
   useEffect(() => {
     setServings(savedEntry?.customServings ?? recipe.baseServings ?? 2);
@@ -571,7 +577,7 @@ export function CookingMode({
         </header>
 
         {/* Segmented Step Progress Bar */}
-        <nav className="fs-step-strip" aria-label="조리 단계 이동">
+        <nav ref={stepStripRef} className="fs-step-strip" aria-label="조리 단계 이동">
           <div className="fs-step-strip-inner">
             <button
               type="button"

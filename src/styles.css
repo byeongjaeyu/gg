@@ -2608,3 +2608,23 @@ body {
     border-radius: 14px;
   }
 }
+
+/* Mobile micro-polish: single-line meta + clean hidden scrollbar on step strip */
+.fs-dish-meta {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fs-step-strip,
+.category-pills,
+.fs-bg-timers {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.fs-step-strip::-webkit-scrollbar,
+.category-pills::-webkit-scrollbar,
+.fs-bg-timers::-webkit-scrollbar {
+  display: none;
+}
