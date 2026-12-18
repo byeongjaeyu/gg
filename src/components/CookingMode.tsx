@@ -545,7 +545,7 @@ export function CookingMode({
               title="원본 유튜브 영상 열기/닫기"
             >
               {showVideo ? <VideoOff size={15} /> : <Video size={15} />}
-              <span className="hide-mobile">영상</span>
+              <span className="hide-mobile">{showVideo ? '영상 닫기' : '영상 보기'}</span>
             </button>
             <button
               type="button"
@@ -652,28 +652,15 @@ export function CookingMode({
           </div>
         )}
 
-        {/* Collapsible Embedded Video Drawer */}
-        {showVideo && (
-          <div className="fs-video-drawer">
-            <div className="fs-video-box">
-              <iframe
-                ref={iframeRef}
-                src={`https://www.youtube.com/embed/${recipe.videoId}?enablejsapi=1&rel=0`}
-                title={recipe.title}
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                allowFullScreen
-              />
-            </div>
-          </div>
-        )}
-
-        {/* Center Swipeable Stage */}
-        <main
-          className="fs-stage"
-          onTouchStart={handleTouchStart}
-          onTouchEnd={handleTouchEnd}
-        >
-          <div className="fs-stage-card">
+        {/* Main Body: Step Stage + Optional Closable Side Video Panel */}
+        <div className={`fs-body ${showVideo ? 'with-video' : ''}`}>
+          {/* Center Swipeable Stage */}
+          <main
+            className="fs-stage"
+            onTouchStart={handleTouchStart}
+            onTouchEnd={handleTouchEnd}
+          >
+            <div className="fs-stage-card">
             {/* SLIDE 0: INGREDIENTS & SERVINGS */}
             {slideIndex === 0 && (
               <div className="fs-prep-view">
@@ -1036,8 +1023,75 @@ export function CookingMode({
                 </div>
               </div>
             )}
-          </div>
-        </main>
+            </div>
+          </main>
+
+          {showVideo && (
+            <aside className="fs-video-side" aria-label="원본 요리 영상 패널">
+              <div className="fs-video-side-header">
+                <div className="fs-video-side-title">
+                  <Video size={16} />
+                  <span>원본 요리 영상</span>
+                </div>
+                <div className="fs-video-side-controls">
+                  <a
+                    href={recipe.youtubeUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="fs-video-ext-link"
+                    title="YouTube에서 열기"
+                  >
+                    YouTube <ExternalLink size={13} />
+                  </a>
+                  <button
+                    type="button"
+                    className="fs-video-close-btn"
+                    onClick={() => setShowVideo(false)}
+                    aria-label="영상 섹션 닫기"
+                  >
+                    <X size={15} />
+                    닫기
+                  </button>
+                </div>
+              </div>
+
+              <div className="fs-video-box">
+                <iframe
+                  ref={iframeRef}
+                  src={`https://www.youtube.com/embed/${recipe.videoId}?enablejsapi=1&rel=0`}
+                  title={recipe.title}
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  allowFullScreen
+                />
+              </div>
+
+              {recipe.steps.some((s) => s.timestampSeconds !== null) && (
+                <div className="fs-video-chapters">
+                  <span className="fs-video-chapters-label">구간 바로가기</span>
+                  <div className="fs-video-chapter-list">
+                    {recipe.steps
+                      .filter((s) => s.timestampSeconds !== null)
+                      .map((s) => (
+                        <button
+                          key={s.order}
+                          type="button"
+                          className={`fs-chapter-btn ${currentStep?.order === s.order ? 'is-current' : ''}`}
+                          onClick={() => seekVideoTo(s.timestampSeconds!)}
+                        >
+                          <span className="fs-chapter-time">
+                            {formatSeconds(s.timestampSeconds!)}
+                          </span>
+                          <span className="fs-chapter-name">
+                            {s.order}. {s.title}
+                          </span>
+                        </button>
+                      ))}
+                  </div>
+                </div>
+              )}
+            </aside>
+          )}
+        </div>
 
         {/* Bottom Giant One-Touch Thumb Navigation */}
         <footer className="fs-bottom-nav">
