@@ -2365,3 +2365,246 @@ a {
     grid-template-columns: 96px 1fr;
   }
 }
+
+
+/* ==========================================================================
+   DEDICATED MOBILE WEB-APP UI & ANTI-OVERLAP HARDENING
+   ========================================================================== */
+html,
+body {
+  overflow-x: hidden;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mobile-bottom-nav {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .header-nav {
+    display: none;
+  }
+
+  .main-content {
+    padding: 24px 14px calc(92px + env(safe-area-inset-bottom));
+  }
+
+  .hero-section {
+    margin-bottom: 34px;
+  }
+
+  .hero-copy p {
+    font-size: 0.94rem;
+    margin-bottom: 20px;
+  }
+
+  .analyzer-card {
+    padding: 14px;
+    border-radius: 18px;
+  }
+
+  .url-input {
+    font-size: 0.9rem;
+    padding: 12px 14px 12px 38px;
+  }
+
+  .analyzer-submit {
+    width: 100%;
+    height: 46px;
+  }
+
+  .section-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .category-pills {
+    width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 4px;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .cat-pill {
+    flex-shrink: 0;
+  }
+
+  .recipe-grid {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+
+  .mobile-bottom-nav {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 45;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    background: rgba(255, 255, 255, 0.96);
+    backdrop-filter: blur(14px);
+    border-top: 1px solid var(--border-subtle);
+    padding: 6px 12px calc(6px + env(safe-area-inset-bottom));
+    box-shadow: 0 -4px 18px rgba(31, 26, 22, 0.06);
+  }
+
+  .mobile-tab-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    padding: 6px 0;
+    border: none;
+    border-radius: 12px;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 0.74rem;
+    font-weight: 700;
+    transition: color 0.14s ease, background 0.14s ease;
+  }
+
+  .mobile-tab-btn.is-active {
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  .mobile-tab-icon-wrap {
+    position: relative;
+    display: inline-flex;
+  }
+
+  .mobile-tab-badge {
+    position: absolute;
+    top: -5px;
+    right: -11px;
+    min-width: 17px;
+    height: 17px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: var(--accent);
+    color: #fff;
+    font-size: 0.68rem;
+    font-weight: 800;
+    display: grid;
+    place-items: center;
+  }
+
+  /* Tight mobile HUD in full-screen cooking mode — zero button collisions */
+  .fs-top-bar {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
+  .fs-icon-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+  }
+
+  .fs-dish-title {
+    font-size: 0.92rem;
+  }
+
+  .fs-dish-meta {
+    font-size: 0.72rem;
+  }
+
+  .fs-top-actions {
+    gap: 5px;
+  }
+
+  .fs-pill-btn {
+    padding: 8px;
+    min-width: 34px;
+    height: 34px;
+    justify-content: center;
+  }
+
+  .fs-step-strip {
+    padding: 7px 10px;
+  }
+
+  .fs-step-dot {
+    min-width: 44px;
+    height: 32px;
+    padding: 0 8px;
+    font-size: 0.76rem;
+    flex-shrink: 0;
+  }
+
+  .fs-toast {
+    top: 104px;
+    max-width: calc(100vw - 24px);
+    text-align: center;
+    padding: 8px 14px;
+    font-size: 0.8rem;
+  }
+
+  .fs-video-side {
+    max-height: 38vh;
+    padding: 8px 12px 10px;
+    gap: 8px;
+  }
+
+  .fs-video-box {
+    max-width: 320px;
+  }
+
+  .fs-timer-hero {
+    padding: 16px;
+    border-radius: 16px;
+  }
+
+  .fs-timer-btn-row {
+    flex-direction: row;
+  }
+
+  .fs-timer-main-btn {
+    padding: 13px 14px;
+    font-size: 0.95rem;
+  }
+
+  .fs-timer-sub-btn {
+    padding: 13px 14px;
+    font-size: 0.88rem;
+  }
+
+  .ingredient-row {
+    padding: 6px;
+    gap: 6px;
+  }
+
+  .ingredient-check-area {
+    gap: 8px;
+  }
+
+  .ingredient-name {
+    font-size: 0.88rem;
+    word-break: keep-all;
+  }
+
+  .ingredient-qty {
+    font-size: 0.84rem;
+  }
+
+  .coupang-btn {
+    padding: 5px 8px;
+    font-size: 0.74rem;
+    flex-shrink: 0;
+  }
+
+  .fs-bottom-nav {
+    padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+  }
+
+  .fs-nav-prev,
+  .fs-nav-next {
+    height: 50px;
+    font-size: 0.95rem;
+    border-radius: 14px;
+  }
+}

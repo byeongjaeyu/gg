@@ -855,6 +855,39 @@ export function App() {
         </main>
       )}
 
+      {/* Dedicated Mobile Bottom Tab Bar (visible on <= 768px when browsing) */}
+      {!selectedRecipe && (
+        <nav className="mobile-bottom-nav" aria-label="모바일 하단 탐색">
+          <button
+            type="button"
+            className={`mobile-tab-btn ${activeTab === 'discover' ? 'is-active' : ''}`}
+            onClick={() => {
+              setActiveTab('discover');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          >
+            <Utensils size={20} />
+            <span>레시피 홈</span>
+          </button>
+          <button
+            type="button"
+            className={`mobile-tab-btn ${activeTab === 'cookbook' ? 'is-active' : ''}`}
+            onClick={() => {
+              setActiveTab('cookbook');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          >
+            <span className="mobile-tab-icon-wrap">
+              <BookMarked size={20} />
+              {savedRecipes.length > 0 && (
+                <span className="mobile-tab-badge">{savedRecipes.length}</span>
+              )}
+            </span>
+            <span>내 요리책</span>
+          </button>
+        </nav>
+      )}
+
       <ApiKeyModal
         isOpen={apiKeyModalOpen}
         currentKey={apiKey}

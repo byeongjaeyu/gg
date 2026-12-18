@@ -1,0 +1,19 @@
+{
+  "name": "쿡컷 CookCut — 실전 요리 모드",
+  "short_name": "쿡컷",
+  "description": "유튜브 요리 영상 링크만 넣으면 전체화면 원터치 스텝·타이머 요리 모드로 변환해 주는 내 요리책",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#faf6f0",
+  "theme_color": "#faf6f0",
+  "lang": "ko",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
