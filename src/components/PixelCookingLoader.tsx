@@ -6,23 +6,27 @@ interface PixelCookingLoaderProps {
 }
 
 const COOKING_MESSAGES = [
-  '보리 셰프가 유튜브 잡담을 싹둑 자르는 중...',
+  '희수 셰프가 유튜브 잡담을 싹둑 자르는 중...',
   '재료 계량표랑 숨은 꿀팁을 꼼꼼히 적는 중...',
   '단계별 불 세기와 원터치 타이머를 맞추는 중...',
   '전체화면 실전 요리 모드를 차리는 중...',
 ];
 
-const BORI_FRAMES = [
-  '/pixel-art/bori/run_0.png',
-  '/pixel-art/bori/run_1.png',
-  '/pixel-art/bori/run_2.png',
-  '/pixel-art/bori/bark_0.png',
+const HEESOO_FRAMES = [
+  '/pixel-art/heesu/right_0.png',
+  '/pixel-art/heesu/right_1.png',
+  '/pixel-art/heesu/right_2.png',
+  '/pixel-art/heesu/cast_0.png',
+  '/pixel-art/heesu/win_0.png',
 ];
 
-// Preload Bori sprites immediately so the loader renders on frame 1 with zero delay
-const PRELOADED_BORI: HTMLImageElement[] =
+// Horizontal body anchor ratio per sprite so Heesoo stays grounded without jitter
+const HEESOO_ANCHOR_X = [0.5, 0.5, 0.5, 0.4, 0.48];
+
+// Preload Heesoo sprites immediately so the loader renders on frame 1 with zero delay
+const PRELOADED_HEESOO: HTMLImageElement[] =
   typeof window !== 'undefined'
-    ? BORI_FRAMES.map((src) => {
+    ? HEESOO_FRAMES.map((src) => {
         const img = new Image();
         img.src = src;
         return img;
@@ -41,25 +45,6 @@ function drawPixelRect(
 ) {
   ctx.fillStyle = color;
   ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
-}
-
-function drawChefHat(ctx: CanvasRenderingContext2D, cx: number, topY: number) {
-  const x = Math.round(cx);
-  const y = Math.round(topY);
-  // Puff outline
-  drawPixelRect(ctx, x - 9, y - 10, 18, 8, OUTLINE);
-  drawPixelRect(ctx, x - 11, y - 8, 22, 6, OUTLINE);
-  drawPixelRect(ctx, x - 7, y - 12, 14, 3, OUTLINE);
-  // Puff white fill
-  drawPixelRect(ctx, x - 9, y - 8, 18, 6, '#FFFFFF');
-  drawPixelRect(ctx, x - 7, y - 10, 14, 8, '#FFFFFF');
-  drawPixelRect(ctx, x - 5, y - 11, 10, 2, '#FFF8EE');
-  // Soft shading on puff
-  drawPixelRect(ctx, x - 8, y - 4, 16, 2, '#E9DFD3');
-  // Hat band
-  drawPixelRect(ctx, x - 8, y - 2, 16, 5, OUTLINE);
-  drawPixelRect(ctx, x - 7, y - 1, 14, 3, '#FFFDF9');
-  drawPixelRect(ctx, x - 7, y + 1, 14, 1, '#D9532F');
 }
 
 function drawSparkle(ctx: CanvasRenderingContext2D, x: number, y: number, phase: number, color: string) {
@@ -133,7 +118,7 @@ export function PixelCookingLoader({ visible, dishHint }: PixelCookingLoaderProp
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const images = PRELOADED_BORI;
+    const images = PRELOADED_HEESOO;
 
     let rafId = 0;
     let startMs: number | null = null;
@@ -141,7 +126,7 @@ export function PixelCookingLoader({ visible, dishHint }: PixelCookingLoaderProp
     const render = (now: number) => {
       if (startMs === null) startMs = now;
       const elapsed = Math.max(0, (now - startMs) / 1000);
-      const tick = Math.max(0, Math.floor(elapsed * 6)); // crisp 6 FPS pixel animation step
+      const tick = Math.max(0, Math.floor(elapsed * 5)); // crisp 5 FPS pixel animation step
       const W = canvas.width; // 240
       const H = canvas.height; // 132
 
@@ -156,19 +141,19 @@ export function PixelCookingLoader({ visible, dishHint }: PixelCookingLoaderProp
         }
       }
 
-      // 2. Kitchen shelf + cute pixel jars high on upper-left wall (clear of Bori's chef hat)
-      drawPixelRect(ctx, 10, 20, 44, 4, OUTLINE);
-      drawPixelRect(ctx, 11, 21, 42, 2, '#C98C53');
+      // 2. Kitchen shelf + cute pixel jars high on upper-left wall (clear of Heesoo's cap)
+      drawPixelRect(ctx, 8, 18, 40, 4, OUTLINE);
+      drawPixelRect(ctx, 9, 19, 38, 2, '#C98C53');
       // Spice jar 1 (red)
-      drawPixelRect(ctx, 16, 8, 10, 12, OUTLINE);
-      drawPixelRect(ctx, 17, 9, 8, 10, '#FFFFFF');
-      drawPixelRect(ctx, 17, 13, 8, 6, '#E5533D');
-      drawPixelRect(ctx, 17, 7, 8, 2, '#D9A05B');
+      drawPixelRect(ctx, 13, 6, 10, 12, OUTLINE);
+      drawPixelRect(ctx, 14, 7, 8, 10, '#FFFFFF');
+      drawPixelRect(ctx, 14, 11, 8, 6, '#E5533D');
+      drawPixelRect(ctx, 14, 5, 8, 2, '#D9A05B');
       // Spice jar 2 (herb green)
-      drawPixelRect(ctx, 30, 10, 10, 10, OUTLINE);
-      drawPixelRect(ctx, 31, 11, 8, 8, '#FFFFFF');
-      drawPixelRect(ctx, 31, 14, 8, 5, '#46A758');
-      drawPixelRect(ctx, 31, 9, 8, 2, '#D9A05B');
+      drawPixelRect(ctx, 27, 8, 10, 10, OUTLINE);
+      drawPixelRect(ctx, 28, 9, 8, 8, '#FFFFFF');
+      drawPixelRect(ctx, 28, 12, 8, 5, '#46A758');
+      drawPixelRect(ctx, 28, 7, 8, 2, '#D9A05B');
 
       // Hanging ladle on right wall rack
       drawPixelRect(ctx, 204, 18, 24, 3, OUTLINE);
@@ -248,10 +233,10 @@ export function PixelCookingLoader({ visible, dishHint }: PixelCookingLoaderProp
         ctx.globalAlpha = 1;
       }
 
-      // 7. Arcing pixel ingredients flying into the pot
+      // 7. Arcing pixel ingredients flying from Heesoo's hands into the pot
       for (let i = 0; i < 3; i++) {
         const t = (elapsed * 0.72 + i * 0.33) % 1;
-        const ix = 95 + t * (potX - 95);
+        const ix = 86 + t * (potX - 86);
         const arcHeight = Math.sin(t * Math.PI) * 38;
         const iy = 62 - arcHeight;
         if (t < 0.92) {
@@ -259,37 +244,35 @@ export function PixelCookingLoader({ visible, dishHint }: PixelCookingLoaderProp
         }
       }
 
-      // 8. Chef Bori (using high-res pixel sprites from heesoo_bori!)
-      const seq = [0, 1, 2, 1, 0, 1, 2, 3];
+      // 8. Chef Heesoo (using high-res pixel sprites from heesoo_bori!)
+      // Bustle right -> toss ingredients (cast_0) -> bustle -> cheer (win_0)
+      const seq = [0, 1, 2, 1, 3, 3, 0, 1, 2, 1, 4, 4];
       const spriteIdx = seq[tick % seq.length];
-      const boriImg = images[spriteIdx];
-      const boriHop = spriteIdx === 3 ? -4 : tick % 2 === 0 ? -2 : 0;
-      const boriX = 52;
-      const boriBaseY = 93;
+      const heesooImg = images[spriteIdx];
+      const heesooHop = spriteIdx === 4 ? -3 : spriteIdx === 3 ? -1 : tick % 2 === 0 ? -2 : 0;
+      const heesooX = 56;
+      const heesooBaseY = 93;
 
-      // Ground shadow under Bori
-      drawPixelRect(ctx, boriX - 18, boriBaseY - 2, 38, 4, 'rgba(74, 35, 56, 0.22)');
+      // Ground shadow under Heesoo
+      drawPixelRect(ctx, heesooX - 18, heesooBaseY - 2, 36, 4, 'rgba(74, 35, 56, 0.22)');
 
-      if (boriImg && boriImg.complete && boriImg.naturalWidth > 0) {
-        const drawH = 54;
-        const drawW = Math.round((boriImg.naturalWidth / boriImg.naturalHeight) * drawH);
-        const dx = Math.round(boriX - drawW / 2);
-        const dy = Math.round(boriBaseY - drawH + boriHop);
-        ctx.drawImage(boriImg, dx, dy, drawW, drawH);
-
-        // Chef hat perched squarely right between Bori's ears
-        const hatOffsetX = spriteIdx === 1 ? 16 : 14;
-        drawChefHat(ctx, boriX + hatOffsetX, dy + 2);
+      if (heesooImg && heesooImg.complete && heesooImg.naturalWidth > 0) {
+        const drawH = 64;
+        const drawW = Math.round((heesooImg.naturalWidth / heesooImg.naturalHeight) * drawH);
+        const anchorX = HEESOO_ANCHOR_X[spriteIdx] ?? 0.5;
+        const dx = Math.round(heesooX - drawW * anchorX);
+        const dy = Math.round(heesooBaseY - drawH + heesooHop);
+        ctx.drawImage(heesooImg, dx, dy, drawW, drawH);
       }
 
-      // Cute happy pixel sparkles & heart when Bori cheers
+      // Cute happy pixel sparkles & heart when Heesoo cheers
       drawSparkle(ctx, 114, 24, tick, '#F4A236');
       drawSparkle(ctx, 198, 42, tick + 1, '#D9532F');
       drawSparkle(ctx, 16, 48, tick, '#46A758');
-      if (spriteIdx === 3) {
-        // Tiny pixel heart above Bori
-        const hx = boriX + 30;
-        const hy = 30 + boriHop;
+      if (spriteIdx === 4) {
+        // Tiny pixel heart above Heesoo
+        const hx = heesooX + 24;
+        const hy = 24 + heesooHop;
         drawPixelRect(ctx, hx, hy, 2, 2, '#E5484D');
         drawPixelRect(ctx, hx + 3, hy, 2, 2, '#E5484D');
         drawPixelRect(ctx, hx, hy + 1, 5, 2, '#E5484D');
@@ -314,11 +297,11 @@ export function PixelCookingLoader({ visible, dishHint }: PixelCookingLoaderProp
       className="pixel-loader-backdrop"
       role="status"
       aria-live="polite"
-      aria-label="보리 셰프가 요리 레시피를 분석 중입니다"
+      aria-label="희수 셰프가 요리 레시피를 분석 중입니다"
     >
       <div className="pixel-loader-card">
         <div className="pixel-loader-top">
-          <span className="pixel-badge">CHEF BORI · AI COOKING</span>
+          <span className="pixel-badge">CHEF HEESOO · AI COOKING</span>
           <span className="pixel-percent">{progress}%</span>
         </div>
 
