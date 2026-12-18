@@ -17,9 +17,17 @@ const BORI_FRAMES = [
   '/pixel-art/bori/run_1.png',
   '/pixel-art/bori/run_2.png',
   '/pixel-art/bori/bark_0.png',
-  '/pixel-art/bori/down_0.png',
-  '/pixel-art/bori/down_1.png',
 ];
+
+// Preload Bori sprites immediately so the loader renders on frame 1 with zero delay
+const PRELOADED_BORI: HTMLImageElement[] =
+  typeof window !== 'undefined'
+    ? BORI_FRAMES.map((src) => {
+        const img = new Image();
+        img.src = src;
+        return img;
+      })
+    : [];
 
 const OUTLINE = '#4A2338';
 
@@ -125,11 +133,7 @@ export function PixelCookingLoader({ visible, dishHint }: PixelCookingLoaderProp
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const images: HTMLImageElement[] = BORI_FRAMES.map((src) => {
-      const img = new Image();
-      img.src = src;
-      return img;
-    });
+    const images = PRELOADED_BORI;
 
     let rafId = 0;
     const startMs = performance.now();
@@ -151,23 +155,26 @@ export function PixelCookingLoader({ visible, dishHint }: PixelCookingLoaderProp
         }
       }
 
-      // 2. Kitchen shelf + cute pixel jars on upper wall
-      drawPixelRect(ctx, 16, 26, 76, 4, OUTLINE);
-      drawPixelRect(ctx, 17, 27, 74, 2, '#C98C53');
+      // 2. Kitchen shelf + cute pixel jars high on upper-left wall (clear of Bori's chef hat)
+      drawPixelRect(ctx, 10, 20, 44, 4, OUTLINE);
+      drawPixelRect(ctx, 11, 21, 42, 2, '#C98C53');
       // Spice jar 1 (red)
-      drawPixelRect(ctx, 24, 14, 10, 12, OUTLINE);
-      drawPixelRect(ctx, 25, 15, 8, 10, '#FFFFFF');
-      drawPixelRect(ctx, 25, 19, 8, 6, '#E5533D');
-      drawPixelRect(ctx, 25, 13, 8, 2, '#D9A05B');
+      drawPixelRect(ctx, 16, 8, 10, 12, OUTLINE);
+      drawPixelRect(ctx, 17, 9, 8, 10, '#FFFFFF');
+      drawPixelRect(ctx, 17, 13, 8, 6, '#E5533D');
+      drawPixelRect(ctx, 17, 7, 8, 2, '#D9A05B');
       // Spice jar 2 (herb green)
-      drawPixelRect(ctx, 38, 16, 10, 10, OUTLINE);
-      drawPixelRect(ctx, 39, 17, 8, 8, '#FFFFFF');
-      drawPixelRect(ctx, 39, 20, 8, 5, '#46A758');
-      drawPixelRect(ctx, 39, 15, 8, 2, '#D9A05B');
-      // Hanging ladle
-      drawPixelRect(ctx, 64, 30, 2, 16, OUTLINE);
-      drawPixelRect(ctx, 61, 44, 8, 6, OUTLINE);
-      drawPixelRect(ctx, 62, 45, 6, 4, '#B5B8C2');
+      drawPixelRect(ctx, 30, 10, 10, 10, OUTLINE);
+      drawPixelRect(ctx, 31, 11, 8, 8, '#FFFFFF');
+      drawPixelRect(ctx, 31, 14, 8, 5, '#46A758');
+      drawPixelRect(ctx, 31, 9, 8, 2, '#D9A05B');
+
+      // Hanging ladle on right wall rack
+      drawPixelRect(ctx, 204, 18, 24, 3, OUTLINE);
+      drawPixelRect(ctx, 205, 19, 22, 1, '#C98C53');
+      drawPixelRect(ctx, 215, 21, 2, 16, OUTLINE);
+      drawPixelRect(ctx, 212, 35, 8, 6, OUTLINE);
+      drawPixelRect(ctx, 213, 36, 6, 4, '#B5B8C2');
 
       // 3. Wooden kitchen counter
       drawPixelRect(ctx, 0, 92, W, 2, OUTLINE);
@@ -252,12 +259,11 @@ export function PixelCookingLoader({ visible, dishHint }: PixelCookingLoaderProp
       }
 
       // 8. Chef Bori (using high-res pixel sprites from heesoo_bori!)
-      // Sequence: run_0, run_1, run_2, run_1, bark_0 (happy cheer!)
       const seq = [0, 1, 2, 1, 0, 1, 2, 3];
       const spriteIdx = seq[tick % seq.length];
       const boriImg = images[spriteIdx];
       const boriHop = spriteIdx === 3 ? -4 : tick % 2 === 0 ? -2 : 0;
-      const boriX = 48;
+      const boriX = 52;
       const boriBaseY = 93;
 
       // Ground shadow under Bori
@@ -270,18 +276,19 @@ export function PixelCookingLoader({ visible, dishHint }: PixelCookingLoaderProp
         const dy = Math.round(boriBaseY - drawH + boriHop);
         ctx.drawImage(boriImg, dx, dy, drawW, drawH);
 
-        // Chef hat perched snugly atop Bori's head
-        drawChefHat(ctx, boriX + 5, dy + 4);
+        // Chef hat perched squarely right between Bori's ears
+        const hatOffsetX = spriteIdx === 1 ? 16 : 14;
+        drawChefHat(ctx, boriX + hatOffsetX, dy + 2);
       }
 
       // Cute happy pixel sparkles & heart when Bori cheers
       drawSparkle(ctx, 114, 24, tick, '#F4A236');
-      drawSparkle(ctx, 210, 32, tick + 1, '#D9532F');
-      drawSparkle(ctx, 22, 54, tick, '#46A758');
+      drawSparkle(ctx, 198, 42, tick + 1, '#D9532F');
+      drawSparkle(ctx, 16, 48, tick, '#46A758');
       if (spriteIdx === 3) {
         // Tiny pixel heart above Bori
-        const hx = boriX + 26;
-        const hy = 34 + boriHop;
+        const hx = boriX + 30;
+        const hy = 30 + boriHop;
         drawPixelRect(ctx, hx, hy, 2, 2, '#E5484D');
         drawPixelRect(ctx, hx + 3, hy, 2, 2, '#E5484D');
         drawPixelRect(ctx, hx, hy + 1, 5, 2, '#E5484D');
