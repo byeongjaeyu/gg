@@ -429,6 +429,143 @@ app.get('/api/health', async (_req, res) => {
   });
 });
 
+const SEARCH_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const COOKING_HINT_REGEX = /(레시피|요리|만들기|황금|백종원|뚝딱|류수영|성시경|어남선생|집밥|recipe|cook)/i;
+
+async function searchYouTubeVideos(rawQuery) {
+  const cleaned = String(rawQuery || '').trim().slice(0, 80);
+  if (!cleaned) return [];
+
+  const searchQuery = COOKING_HINT_REGEX.test(cleaned) ? cleaned : `${cleaned} 레시피`;
+  const cacheKey = crypto
+    .createHash('sha256')
+    .update(`yt_ko:${searchQuery.toLowerCase()}`)
+    .digest('hex')
+    .slice(0, 24);
+  const cacheRef = db.collection('searchCache').doc(cacheKey);
+
+  let results = null;
+  try {
+    const cachedSnap = await cacheRef.get();
+    if (cachedSnap.exists) {
+      const data = cachedSnap.data();
+      if (
+        Array.isArray(data?.items) &&
+        data.items.length > 0 &&
+        typeof data.cachedAtMs === 'number' &&
+        Date.now() - data.cachedAtMs < SEARCH_CACHE_TTL_MS
+      ) {
+        results = data.items;
+      }
+    }
+  } catch (err) {
+    console.error('Search cache read failed:', err?.message || err);
+  }
+
+  if (!results) {
+    const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(searchQuery)}&hl=ko&gl=KR`;
+    const res = await fetch(url, {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        'Accept-Language': 'ko-KR,ko;q=0.9,en-US;q=0.8',
+      },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) {
+      throw new Error(`YouTube search HTTP ${res.status}`);
+    }
+    const html = await res.text();
+    const match = html.match(/var ytInitialData = (\{.*?\});<\/script>/s);
+    if (!match) {
+      return [];
+    }
+
+    const parsed = JSON.parse(match[1]);
+    const sections =
+      parsed?.contents?.twoColumnSearchResultsRenderer?.primaryContents
+        ?.sectionListRenderer?.contents || [];
+
+    const seen = new Set();
+    const collected = [];
+
+    for (const sec of sections) {
+      const contents = sec?.itemSectionRenderer?.contents || [];
+      for (const item of contents) {
+        const v = item?.videoRenderer;
+        if (!v?.videoId || seen.has(v.videoId)) continue;
+        if (!/^[a-zA-Z0-9_-]{11}$/.test(v.videoId)) continue;
+
+        // Skip live streams (no durationText and has live badge)
+        const durationText = v.lengthText?.simpleText || '';
+        const isLive = (v.badges || []).some(
+          (b) => b?.metadataBadgeRenderer?.style === 'BADGE_STYLE_TYPE_LIVE_NOW'
+        );
+        if (isLive) continue;
+
+        const title = (v.title?.runs || []).map((r) => r.text || '').join('').trim();
+        if (!title) continue;
+
+        const channelName =
+          v.ownerText?.runs?.[0]?.text ||
+          v.longBylineText?.runs?.[0]?.text ||
+          'YouTube 요리 채널';
+        const viewCountText = v.shortViewCountText?.simpleText || '';
+
+        seen.add(v.videoId);
+        collected.push({
+          videoId: v.videoId,
+          youtubeUrl: `https://www.youtube.com/watch?v=${v.videoId}`,
+          title: title.slice(0, 140),
+          channelName: channelName.slice(0, 100),
+          thumbnailUrl: `https://i.ytimg.com/vi/${v.videoId}/hqdefault.jpg`,
+          durationText: durationText || '쇼츠',
+          viewCountText,
+        });
+
+        if (collected.length >= 12) break;
+      }
+      if (collected.length >= 12) break;
+    }
+
+    results = collected;
+    if (results.length > 0) {
+      cacheRef
+        .set({
+          query: searchQuery,
+          items: results,
+          cachedAtMs: Date.now(),
+        })
+        .catch(() => {});
+    }
+  }
+
+  // Enrich with whether each videoId is already cached in Firestore recipes
+  if (results.length === 0) return [];
+  const docRefs = results.map((item) => db.collection('recipes').doc(item.videoId));
+  const snaps = await db.getAll(...docRefs);
+  const cachedIds = new Set(snaps.filter((s) => s.exists).map((s) => s.id));
+
+  return results.map((item) => ({
+    ...item,
+    isCached: cachedIds.has(item.videoId),
+  }));
+}
+
+app.get('/api/youtube/search', async (req, res) => {
+  const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+  if (q.length < 1 || q.length > 80) {
+    return res.status(400).json({ message: '검색어를 1~80자 이내로 입력해 주세요.' });
+  }
+  try {
+    const items = await searchYouTubeVideos(q);
+    res.json({ query: q, items });
+  } catch (err) {
+    console.error('GET /api/youtube/search error:', err);
+    res.status(502).json({ message: '유튜브 검색에 실패했습니다. 잠시 후 다시 시도하거나 유튜브 링크를 직접 붙여넣어 주세요.' });
+  }
+});
+
 app.get('/api/recipes', async (_req, res) => {
   try {
     await ensureCuratedRecipesSeeded();

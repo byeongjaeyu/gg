@@ -68,3 +68,15 @@ export interface AnalyzeUsage {
   outputTokens: number;
   estimatedCostKrw: number;
 }
+
+export interface YouTubeSearchItem {
+  videoId: string;
+  youtubeUrl: string;
+  title: string;
+  channelName: string;
+  thumbnailUrl: string;
+  durationText: string;
+  viewCountText: string;
+  isCached: boolean;
+}
+

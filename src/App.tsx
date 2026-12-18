@@ -19,12 +19,16 @@ import {
   ExternalLink,
   Flame,
   KeyRound,
+  Loader2,
+  Lock,
   LogIn,
   LogOut,
   Search,
   Sparkles,
   Trash2,
   Utensils,
+  X,
+  Zap,
 } from 'lucide-react';
 import {
   auth,
@@ -36,12 +40,13 @@ import {
   signInWithGoogle,
   signOutUser,
 } from './firebase';
-import type { AnalyzeUsage, Recipe, SavedRecipe } from './types';
+import type { AnalyzeUsage, Recipe, SavedRecipe, YouTubeSearchItem } from './types';
 import { extractYouTubeVideoId } from './utils/cooking';
 import { CookingMode } from './components/CookingMode';
 import { ApiKeyModal } from './components/ApiKeyModal';
 
 const API_KEY_STORAGE = 'cookcut_gemini_api_key';
+const QUICK_SEARCH_KEYWORDS = ['제육볶음', '김치찌개', '닭도리탕', '알리오 올리오', '된장찌개', '계란볶음밥'];
 
 type ActiveTab = 'discover' | 'cookbook';
 
@@ -62,12 +67,18 @@ export function App() {
   const [lastUsage, setLastUsage] = useState<AnalyzeUsage | null>(null);
   const [categoryFilter, setCategoryFilter] = useState<string>('전체');
 
-  // Analyzer form state
+  // Unified search / URL analyzer state
   const [youtubeUrl, setYoutubeUrl] = useState<string>('');
   const [rawText, setRawText] = useState<string>('');
   const [showTextOption, setShowTextOption] = useState<boolean>(false);
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
+  const [analyzingVideoId, setAnalyzingVideoId] = useState<string | null>(null);
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
+
+  // In-app YouTube search state
+  const [isSearchingYt, setIsSearchingYt] = useState<boolean>(false);
+  const [searchQueryLabel, setSearchQueryLabel] = useState<string>('');
+  const [ytSearchResults, setYtSearchResults] = useState<YouTubeSearchItem[]>([]);
 
   // API key modal state
   const [apiKey, setApiKey] = useState<string>(() => {
@@ -266,17 +277,15 @@ export function App() {
     return null;
   };
 
-  const handleAnalyzeSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const analyzeYouTubeVideo = async (urlOrId: string, optionalRawText?: string) => {
     setAnalyzeError(null);
-
-    const videoId = extractYouTubeVideoId(youtubeUrl);
+    const videoId = extractYouTubeVideoId(urlOrId);
     if (!videoId) {
-      setAnalyzeError('유효한 유튜브 링크(일반 영상 또는 쇼츠)를 붙여넣어 주세요.');
+      setAnalyzeError('유효한 유튜브 링크가 아닙니다.');
       return;
     }
 
-    // Fast path: if already in loaded public cache, open immediately!
+    // Fast path: if already in loaded public cache, open immediately with 0 tokens!
     const existing = publicRecipes.find((r) => r.videoId === videoId);
     if (existing) {
       openRecipe(existing, {
@@ -290,6 +299,31 @@ export function App() {
       return;
     }
 
+    // Double-check backend cache before requiring login (in case recipe was cached by another user)
+    try {
+      const cacheRes = await fetch(`/api/recipes/${videoId}`);
+      if (cacheRes.ok) {
+        const cacheData = await cacheRes.json().catch(() => ({}));
+        if (cacheData?.recipe) {
+          setPublicRecipes((prev) => {
+            const without = prev.filter((r) => r.videoId !== cacheData.recipe.videoId);
+            return [cacheData.recipe, ...without];
+          });
+          openRecipe(cacheData.recipe, {
+            model: 'cache',
+            promptTokens: 0,
+            outputTokens: 0,
+            estimatedCostKrw: 0,
+          });
+          setYoutubeUrl('');
+          setRawText('');
+          return;
+        }
+      }
+    } catch {
+      // Proceed to authenticated analysis check
+    }
+
     const activeUser = auth.currentUser;
     if (!activeUser) {
       setAnalyzeError('신규 유튜브 영상 분석은 Google 로그인 후 이용할 수 있습니다.');
@@ -298,6 +332,7 @@ export function App() {
     }
 
     setIsAnalyzing(true);
+    setAnalyzingVideoId(videoId);
     try {
       const idToken = await activeUser.getIdToken();
       const headers: Record<string, string> = {
@@ -312,8 +347,8 @@ export function App() {
         method: 'POST',
         headers,
         body: JSON.stringify({
-          youtubeUrl: youtubeUrl.trim(),
-          rawText: rawText.trim() || undefined,
+          youtubeUrl: `https://www.youtube.com/watch?v=${videoId}`,
+          rawText: optionalRawText?.trim() || undefined,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -336,6 +371,11 @@ export function App() {
           const without = prev.filter((r) => r.videoId !== data.recipe.videoId);
           return [data.recipe, ...without];
         });
+        setYtSearchResults((prev) =>
+          prev.map((item) =>
+            item.videoId === data.recipe.videoId ? { ...item, isCached: true } : item
+          )
+        );
         openRecipe(data.recipe, data.usage || null);
         setYoutubeUrl('');
         setRawText('');
@@ -344,6 +384,48 @@ export function App() {
       setAnalyzeError('네트워크 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.');
     } finally {
       setIsAnalyzing(false);
+      setAnalyzingVideoId(null);
+    }
+  };
+
+  const runYouTubeSearch = async (queryText: string) => {
+    const cleaned = queryText.trim();
+    if (!cleaned) return;
+    setAnalyzeError(null);
+    setIsSearchingYt(true);
+    setSearchQueryLabel(cleaned);
+    try {
+      const res = await fetch(`/api/youtube/search?q=${encodeURIComponent(cleaned)}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setAnalyzeError(data.message || '유튜브 검색에 실패했습니다.');
+        setYtSearchResults([]);
+        return;
+      }
+      const items = Array.isArray(data.items) ? (data.items as YouTubeSearchItem[]) : [];
+      setYtSearchResults(items);
+      if (items.length === 0) {
+        setAnalyzeError(`'${cleaned}' 검색 결과를 찾지 못했습니다. 다른 요리 이름으로 검색해 보세요.`);
+      }
+    } catch {
+      setAnalyzeError('유튜브 검색 중 네트워크 오류가 발생했습니다.');
+    } finally {
+      setIsSearchingYt(false);
+    }
+  };
+
+  const handleAnalyzeSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const input = youtubeUrl.trim();
+    if (!input) {
+      setAnalyzeError('요리 이름(예: 제육볶음)이나 유튜브 영상 링크를 입력해 주세요.');
+      return;
+    }
+    const videoId = extractYouTubeVideoId(input);
+    if (videoId) {
+      await analyzeYouTubeVideo(videoId, rawText);
+    } else {
+      await runYouTubeSearch(input);
     }
   };
 
@@ -570,7 +652,7 @@ export function App() {
         <main className="main-content">
           {activeTab === 'discover' ? (
             <>
-              {/* Hero URL Analyzer */}
+              {/* Hero Unified Search & URL Analyzer */}
               <section className="hero-section">
                 <div className="hero-copy">
                   <h1>
@@ -579,8 +661,8 @@ export function App() {
                     바로 켜는 <em>실전 요리 모드</em>
                   </h1>
                   <p>
-                    15분 요리 영상에서 인분별 재료 계량표, 장보기 체크리스트, 1줄 조리 순서와
-                    원클릭 타이머만 뽑아드립니다. 저장해 두면 다음 요리 때도 그대로 다시 열 수 있어요.
+                    먹고 싶은 요리 이름을 바로 검색하거나 유튜브 링크를 넣으면, 인분 계량표와
+                    전체화면 원터치 스텝·타이머 모드로 바꿔드립니다.
                   </p>
                 </div>
 
@@ -593,45 +675,68 @@ export function App() {
                         type="text"
                         value={youtubeUrl}
                         onChange={(e) => setYoutubeUrl(e.target.value)}
-                        placeholder={
-                          user
-                            ? '유튜브 요리 영상 또는 쇼츠 링크를 붙여넣으세요 (youtube.com / youtu.be)'
-                            : 'Google 로그인 후 새 유튜브 요리 영상을 분석할 수 있습니다'
-                        }
+                        placeholder="요리 이름 검색 (예: 제육볶음, 류수영 파스타) 또는 유튜브 링크"
                         className="url-input"
-                        disabled={isAnalyzing || !user}
+                        disabled={isAnalyzing || isSearchingYt}
                       />
                     </div>
-                    {user ? (
+                    <button
+                      type="submit"
+                      className="btn btn-primary analyzer-submit"
+                      disabled={isAnalyzing || isSearchingYt}
+                    >
+                      {isAnalyzing ? (
+                        <>
+                          <Loader2 size={17} className="spin" />
+                          레시피 추출 중...
+                        </>
+                      ) : isSearchingYt ? (
+                        <>
+                          <Loader2 size={17} className="spin" />
+                          유튜브 검색 중...
+                        </>
+                      ) : extractYouTubeVideoId(youtubeUrl) ? (
+                        <>
+                          <Sparkles size={17} />
+                          요리 모드 열기
+                        </>
+                      ) : (
+                        <>
+                          <Search size={17} />
+                          유튜브 검색
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  {/* 1-tap Quick Dish Search Chips */}
+                  <div className="quick-search-row" aria-label="인기 요리 바로 검색">
+                    <span className="quick-search-label">바로 검색</span>
+                    {QUICK_SEARCH_KEYWORDS.map((kw) => (
                       <button
-                        type="submit"
-                        className="btn btn-primary analyzer-submit"
-                        disabled={isAnalyzing}
-                      >
-                        <Sparkles size={17} />
-                        {isAnalyzing ? '레시피 추출 중...' : '요리 모드 열기'}
-                      </button>
-                    ) : (
-                      <button
+                        key={kw}
                         type="button"
-                        className="btn btn-dark analyzer-submit"
-                        onClick={handleSignIn}
+                        className={`quick-search-chip ${searchQueryLabel === kw && ytSearchResults.length > 0 ? 'is-active' : ''}`}
+                        onClick={() => {
+                          setYoutubeUrl(kw);
+                          void runYouTubeSearch(kw);
+                        }}
+                        disabled={isSearchingYt || isAnalyzing}
                       >
-                        <LogIn size={17} />
-                        로그인 후 분석하기
+                        {kw}
                       </button>
-                    )}
+                    ))}
                   </div>
 
                   <div className="analyzer-options-row">
                     <span className="analyzer-hint-pill">
                       {user ? (
                         <>
-                          분석 완료 즉시 <strong>전체화면 원터치 스텝·타이머 모드</strong>로 열립니다
+                          검색된 영상을 누르면 <strong>전체화면 원터치 스텝·타이머 모드</strong>로 바로 추출됩니다
                         </>
                       ) : (
                         <>
-                          신규 영상 분석은 <strong>Google 로그인 회원 전용</strong>입니다 · 아래 캐시 레시피는 바로 열 수 있어요
+                          검색·캐시 레시피는 무료 · 신규 영상 추출은 <strong>Google 로그인 후</strong> 이용 가능
                         </>
                       )}
                     </span>
@@ -653,7 +758,7 @@ export function App() {
                       <textarea
                         value={rawText}
                         onChange={(e) => setRawText(e.target.value)}
-                        placeholder="유튜브 영상 설명란이나 고정댓글에 적힌 재료/레시피를 붙여넣으면 영상 대신 텍스트만 분석해 토큰 비용을 1/100로 아낍니다."
+                        placeholder="유튜브 링크와 함께 설명란/고정댓글 레시피를 붙여넣으면 텍스트만 빠르게 분석합니다."
                         rows={3}
                         className="memo-textarea"
                       />
@@ -674,6 +779,95 @@ export function App() {
                   )}
                 </form>
               </section>
+
+              {/* Live YouTube Search Results */}
+              {(isSearchingYt || ytSearchResults.length > 0) && (
+                <section className="yt-search-section" aria-label="유튜브 요리 검색 결과">
+                  <div className="section-head">
+                    <div>
+                      <h2>‘{searchQueryLabel}’ 유튜브 요리 영상</h2>
+                      <p>
+                        원하는 영상을 클릭하면 잡담을 걷어내고 바로 전체화면 요리 모드를 열어드립니다.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-ghost compact"
+                      onClick={() => {
+                        setYtSearchResults([]);
+                        setSearchQueryLabel('');
+                      }}
+                    >
+                      <X size={15} />
+                      검색 결과 닫기
+                    </button>
+                  </div>
+
+                  {isSearchingYt ? (
+                    <div className="recipe-grid">
+                      {[1, 2, 3, 4].map((n) => (
+                        <div key={n} className="recipe-card skeleton" />
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="recipe-grid">
+                      {ytSearchResults.map((item) => {
+                        const isCachedNow =
+                          item.isCached || publicRecipes.some((r) => r.videoId === item.videoId);
+                        const isThisAnalyzing = analyzingVideoId === item.videoId;
+                        return (
+                          <article
+                            key={item.videoId}
+                            className={`recipe-card yt-result-card ${isThisAnalyzing ? 'is-busy' : ''}`}
+                            onClick={() => {
+                              if (isAnalyzing) return;
+                              void analyzeYouTubeVideo(item.videoId);
+                            }}
+                          >
+                            <div className="recipe-thumb-wrap">
+                              <img
+                                src={item.thumbnailUrl}
+                                alt={item.title}
+                                className="recipe-thumb"
+                                loading="lazy"
+                              />
+                              <span className="thumb-badge">{item.durationText}</span>
+                              {isCachedNow ? (
+                                <span className="thumb-saved-badge">
+                                  <Zap size={12} /> 바로 열기 (0원)
+                                </span>
+                              ) : user ? (
+                                <span className="thumb-extract-badge">
+                                  <Sparkles size={12} /> 요리 모드 추출
+                                </span>
+                              ) : (
+                                <span className="thumb-lock-badge">
+                                  <Lock size={11} /> 로그인 후 추출
+                                </span>
+                              )}
+
+                              {isThisAnalyzing && (
+                                <div className="card-busy-overlay">
+                                  <Loader2 size={24} className="spin" />
+                                  <span>AI 레시피 추출 중...</span>
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="recipe-card-body">
+                              <h3 className="recipe-card-title yt-title">{item.title}</h3>
+                              <div className="recipe-card-meta">
+                                <span className="yt-channel-name">{item.channelName}</span>
+                                {item.viewCountText && <span>조회 {item.viewCountText}</span>}
+                              </div>
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              )}
 
               {/* Public Cached Recipes */}
               <section className="library-section">
