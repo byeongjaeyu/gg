@@ -413,7 +413,10 @@ export function App() {
       const items = Array.isArray(data.items) ? (data.items as YouTubeSearchItem[]) : [];
       setYtSearchResults(items);
       if (items.length === 0) {
-        setAnalyzeError(`'${cleaned}' 검색 결과를 찾지 못했습니다. 다른 요리 이름으로 검색해 보세요.`);
+        setAnalyzeError(
+          data.message ||
+            `'${cleaned}' 관련 요리 영상을 찾지 못했습니다. 먹고 싶은 음식 이름으로 검색해 보세요.`
+        );
       }
     } catch {
       setAnalyzeError('유튜브 검색 중 네트워크 오류가 발생했습니다.');

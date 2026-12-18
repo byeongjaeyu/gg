@@ -377,6 +377,10 @@ function normalizeRecipe(raw, videoId, oembed, sourceType) {
 const RECIPE_RESPONSE_SCHEMA = {
   type: 'OBJECT',
   properties: {
+    isCookingVideo: {
+      type: 'BOOLEAN',
+      description: '실제 음식·음료를 만드는 요리·레시피 영상이면 true, 코딩/강의/IT/게임/뉴스/일반 브이로그 등 비요리 영상이면 false',
+    },
     title: { type: 'STRING', description: '간결하고 명확한 한국어 요리 이름' },
     summary: { type: 'STRING', description: '잡담 없이 요리의 핵심 맛 포인트 1문장 요약' },
     baseServings: { type: 'NUMBER', description: '영상 기준 인분 수 (예: 1, 2, 3)' },
@@ -414,7 +418,7 @@ const RECIPE_RESPONSE_SCHEMA = {
       },
     },
   },
-  required: ['title', 'summary', 'baseServings', 'prepMinutes', 'difficulty', 'category', 'ingredients', 'steps'],
+  required: ['isCookingVideo', 'title', 'summary', 'baseServings', 'prepMinutes', 'difficulty', 'category', 'ingredients', 'steps'],
 };
 
 const app = express();
@@ -431,38 +435,46 @@ app.get('/api/health', async (_req, res) => {
 
 const SEARCH_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const COOKING_HINT_REGEX = /(레시피|요리|만들기|황금|백종원|뚝딱|류수영|성시경|어남선생|집밥|recipe|cook)/i;
+const COOKING_SIGNAL_REGEX = /(레시피|요리|만들기|만드는\s*법|황금레시피|집밥|반찬|간식|안주|한끼|쿠킹|셰프|쉐프|키친|주방|식당|맛집|볶음|찌개|구이|조림|무침|튀김|파스타|스튜|카레|라면|국수|냉면|김밥|초밥|덮밥|비빔밥|볶음밥|샌드위치|샐러드|스테이크|피자|치킨|떡볶이|어묵|김치|된장|고추장|간장|양념|소스|육수|드레싱|디저트|베이킹|케이크|쿠키|브런치|도시락|에어프라이어|전자레인지|원팬|초간단|1분요리|백종원|류수영|어남선생|성시경|뚝딱이형|승우아빠|육식맨|만개의레시피|편스토랑|흑백요리사|수육|티라미수|초콜릿|라떼|에이드|스무디|전골|마라|탕수육|짜장|짬뽕|돈까스|삼겹살|불고기|갈비|닭볶음탕|닭도리탕|오므라이스|리조또|뇨끼|라자냐|타코|부리또|감바스|먹방|\brecipes?\b|\bcooking\b|\bchef\b|\bkitchen\b|\bbaking\b)/i;
+const NON_COOKING_REGEX = /(리액트|\breact\b|\bpython\b|파이썬|자바스크립트|\bjavascript\b|\btypescript\b|타입스크립트|\bnext\.?js\b|\bvue\b|\bangular\b|코딩|프로그래밍|개발자|앱\s*개발|웹\s*개발|알고리즘|\bhtml\b|\bcss\b|\bsql\b|도커|쿠버네티스|깃허브|\bgithub\b|사용법|강의|강좌|튜토리얼|물리학|양자역학|양자\s*역학|수학|영어회화|토익|수능|주식|코인|비트코인|부동산|재테크|하이라이트|예고편|뮤비|\bmv\b|playlist|플레이리스트|게임|공략|언박싱|아이폰|갤럭시|맥북|자동차\s*정비|뉴스|속보)/i;
 
 async function searchYouTubeVideos(rawQuery) {
   const cleaned = String(rawQuery || '').trim().slice(0, 80);
-  if (!cleaned) return [];
+  if (!cleaned) return { items: [], notCooking: false };
+
+  // Layer 1A: Immediately block obvious non-cooking queries (0ms, 0 external calls)
+  if (NON_COOKING_REGEX.test(cleaned) && !COOKING_SIGNAL_REGEX.test(cleaned)) {
+    return { items: [], notCooking: true };
+  }
 
   const searchQuery = COOKING_HINT_REGEX.test(cleaned) ? cleaned : `${cleaned} 레시피`;
   const cacheKey = crypto
     .createHash('sha256')
-    .update(`yt_ko:${searchQuery.toLowerCase()}`)
+    .update(`yt_ko_v2:${searchQuery.toLowerCase()}`)
     .digest('hex')
     .slice(0, 24);
   const cacheRef = db.collection('searchCache').doc(cacheKey);
 
   let results = null;
+  let notCooking = false;
   try {
     const cachedSnap = await cacheRef.get();
     if (cachedSnap.exists) {
       const data = cachedSnap.data();
       if (
         Array.isArray(data?.items) &&
-        data.items.length > 0 &&
         typeof data.cachedAtMs === 'number' &&
         Date.now() - data.cachedAtMs < SEARCH_CACHE_TTL_MS
       ) {
         results = data.items;
+        notCooking = Boolean(data.notCooking);
       }
     }
   } catch (err) {
     console.error('Search cache read failed:', err?.message || err);
   }
 
-  if (!results) {
+  if (results === null) {
     const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(searchQuery)}&hl=ko&gl=KR`;
     const res = await fetch(url, {
       headers: {
@@ -476,9 +488,9 @@ async function searchYouTubeVideos(rawQuery) {
       throw new Error(`YouTube search HTTP ${res.status}`);
     }
     const html = await res.text();
-    const match = html.match(/var ytInitialData = (\{.*?\});<\/script>/s);
+    const match = html.match(/(?:var\s+ytInitialData|window\["ytInitialData"\])\s*=\s*(\{.*?\});/s);
     if (!match) {
-      return [];
+      return { items: [], notCooking: false };
     }
 
     const parsed = JSON.parse(match[1]);
@@ -488,6 +500,7 @@ async function searchYouTubeVideos(rawQuery) {
 
     const seen = new Set();
     const collected = [];
+    let totalCandidates = 0;
 
     for (const sec of sections) {
       const contents = sec?.itemSectionRenderer?.contents || [];
@@ -496,7 +509,6 @@ async function searchYouTubeVideos(rawQuery) {
         if (!v?.videoId || seen.has(v.videoId)) continue;
         if (!/^[a-zA-Z0-9_-]{11}$/.test(v.videoId)) continue;
 
-        // Skip live streams (no durationText and has live badge)
         const durationText = v.lengthText?.simpleText || '';
         const isLive = (v.badges || []).some(
           (b) => b?.metadataBadgeRenderer?.style === 'BADGE_STYLE_TYPE_LIVE_NOW'
@@ -513,6 +525,13 @@ async function searchYouTubeVideos(rawQuery) {
         const viewCountText = v.shortViewCountText?.simpleText || '';
 
         seen.add(v.videoId);
+        totalCandidates += 1;
+
+        // Layer 1B: Strict per-video cooking relevance filter
+        const combinedText = `${title} ${channelName}`;
+        if (NON_COOKING_REGEX.test(combinedText)) continue;
+        if (!COOKING_SIGNAL_REGEX.test(combinedText)) continue;
+
         collected.push({
           videoId: v.videoId,
           youtubeUrl: `https://www.youtube.com/watch?v=${v.videoId}`,
@@ -522,34 +541,45 @@ async function searchYouTubeVideos(rawQuery) {
           durationText: durationText || '쇼츠',
           viewCountText,
         });
-
-        if (collected.length >= 12) break;
       }
-      if (collected.length >= 12) break;
     }
 
-    results = collected;
-    if (results.length > 0) {
-      cacheRef
-        .set({
-          query: searchQuery,
-          items: results,
-          cachedAtMs: Date.now(),
-        })
-        .catch(() => {});
+    // Layer 1C: Cooking ratio gate — if almost none of the results are cooking videos, reject as non-cooking
+    const cookingRatio = totalCandidates > 0 ? collected.length / totalCandidates : 0;
+    if (totalCandidates >= 3 && (collected.length < 2 || cookingRatio < 0.3)) {
+      results = [];
+      notCooking = true;
+    } else {
+      results = collected.slice(0, 12);
+      notCooking = results.length === 0;
     }
+
+    cacheRef
+      .set({
+        query: searchQuery,
+        items: results,
+        notCooking,
+        cachedAtMs: Date.now(),
+      })
+      .catch(() => {});
+  }
+
+  if (results.length === 0) {
+    return { items: [], notCooking };
   }
 
   // Enrich with whether each videoId is already cached in Firestore recipes
-  if (results.length === 0) return [];
   const docRefs = results.map((item) => db.collection('recipes').doc(item.videoId));
   const snaps = await db.getAll(...docRefs);
   const cachedIds = new Set(snaps.filter((s) => s.exists).map((s) => s.id));
 
-  return results.map((item) => ({
-    ...item,
-    isCached: cachedIds.has(item.videoId),
-  }));
+  return {
+    items: results.map((item) => ({
+      ...item,
+      isCached: cachedIds.has(item.videoId),
+    })),
+    notCooking: false,
+  };
 }
 
 app.get('/api/youtube/search', async (req, res) => {
@@ -558,8 +588,15 @@ app.get('/api/youtube/search', async (req, res) => {
     return res.status(400).json({ message: '검색어를 1~80자 이내로 입력해 주세요.' });
   }
   try {
-    const items = await searchYouTubeVideos(q);
-    res.json({ query: q, items });
+    const { items, notCooking } = await searchYouTubeVideos(q);
+    res.json({
+      query: q,
+      items,
+      notCooking,
+      message: notCooking
+        ? '요리·레시피 관련 영상만 검색할 수 있어요. 먹고 싶은 음식 이름(예: 제육볶음, 파스타, 김치찌개)을 입력해 보세요!'
+        : undefined,
+    });
   } catch (err) {
     console.error('GET /api/youtube/search error:', err);
     res.status(502).json({ message: '유튜브 검색에 실패했습니다. 잠시 후 다시 시도하거나 유튜브 링크를 직접 붙여넣어 주세요.' });
@@ -773,6 +810,17 @@ app.post('/api/analyze', async (req, res) => {
       return res.status(502).json({
         code: 'PARSE_ERROR',
         message: 'AI 응답을 레시피 형식으로 변환하지 못했습니다. 다시 시도해 주세요.',
+      });
+    }
+
+    if (parsed?.isCookingVideo === false) {
+      if (reservedDate && reservedClientKey) {
+        await refundDailyQuota(reservedDate, reservedClientKey);
+        reservedDate = null;
+      }
+      return res.status(422).json({
+        code: 'NOT_COOKING_VIDEO',
+        message: '요리·레시피 영상이 아닌 것 같아요. 실제 음식 만드는 유튜브 영상이나 쇼츠를 선택해 주세요!',
       });
     }
 
