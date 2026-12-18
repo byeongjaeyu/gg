@@ -44,6 +44,7 @@ import type { AnalyzeUsage, Recipe, SavedRecipe, YouTubeSearchItem } from './typ
 import { extractYouTubeVideoId } from './utils/cooking';
 import { CookingMode } from './components/CookingMode';
 import { ApiKeyModal } from './components/ApiKeyModal';
+import { PixelCookingLoader } from './components/PixelCookingLoader';
 
 const API_KEY_STORAGE = 'cookcut_gemini_api_key';
 const QUICK_SEARCH_KEYWORDS = ['제육볶음', '김치찌개', '닭도리탕', '알리오 올리오', '된장찌개', '계란볶음밥'];
@@ -73,6 +74,7 @@ export function App() {
   const [showTextOption, setShowTextOption] = useState<boolean>(false);
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
   const [analyzingVideoId, setAnalyzingVideoId] = useState<string | null>(null);
+  const [analyzingDishTitle, setAnalyzingDishTitle] = useState<string>('');
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
 
   // In-app YouTube search state
@@ -277,7 +279,11 @@ export function App() {
     return null;
   };
 
-  const analyzeYouTubeVideo = async (urlOrId: string, optionalRawText?: string) => {
+  const analyzeYouTubeVideo = async (
+    urlOrId: string,
+    optionalRawText?: string,
+    dishTitle?: string
+  ) => {
     setAnalyzeError(null);
     const videoId = extractYouTubeVideoId(urlOrId);
     if (!videoId) {
@@ -333,6 +339,7 @@ export function App() {
 
     setIsAnalyzing(true);
     setAnalyzingVideoId(videoId);
+    setAnalyzingDishTitle(dishTitle || '');
     try {
       const idToken = await activeUser.getIdToken();
       const headers: Record<string, string> = {
@@ -385,6 +392,7 @@ export function App() {
     } finally {
       setIsAnalyzing(false);
       setAnalyzingVideoId(null);
+      setAnalyzingDishTitle('');
     }
   };
 
@@ -821,7 +829,7 @@ export function App() {
                             className={`recipe-card yt-result-card ${isThisAnalyzing ? 'is-busy' : ''}`}
                             onClick={() => {
                               if (isAnalyzing) return;
-                              void analyzeYouTubeVideo(item.videoId);
+                              void analyzeYouTubeVideo(item.videoId, undefined, item.title);
                             }}
                           >
                             <div className="recipe-thumb-wrap">
@@ -1089,6 +1097,19 @@ export function App() {
         onSave={handleSaveApiKey}
         onClear={() => handleSaveApiKey('')}
         onClose={() => setApiKeyModalOpen(false)}
+      />
+
+      <PixelCookingLoader
+        visible={
+          isAnalyzing ||
+          new URLSearchParams(window.location.search).get('previewLoader') === '1'
+        }
+        dishHint={
+          analyzingDishTitle ||
+          (new URLSearchParams(window.location.search).get('previewLoader') === '1'
+            ? '제육볶음 황금레시피'
+            : '')
+        }
       />
     </div>
   );

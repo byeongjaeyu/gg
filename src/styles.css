@@ -2746,3 +2746,142 @@ body {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
 }
+
+
+/* ==========================================================================
+   HIGH-RES PIXEL ART COOKING LOADER (HEESOO_BORI INSPIRED)
+   ========================================================================== */
+.pixel-loader-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(34, 18, 28, 0.74);
+  backdrop-filter: blur(6px);
+  display: grid;
+  place-items: center;
+  padding: 18px;
+}
+
+.pixel-loader-card {
+  width: 100%;
+  max-width: 480px;
+  background: #fff8ec;
+  color: #3a1d2d;
+  border: 4px solid #4a2338;
+  border-radius: 16px;
+  padding: 18px;
+  box-shadow:
+    0 0 0 3px #f3d7b3 inset,
+    0 12px 0 rgba(74, 35, 56, 0.35),
+    0 24px 48px rgba(0, 0, 0, 0.38);
+}
+
+.pixel-loader-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.pixel-badge {
+  display: inline-block;
+  padding: 4px 10px;
+  background: #4a2338;
+  color: #fff6e5;
+  border-radius: 6px;
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+
+.pixel-percent {
+  font-size: 0.92rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #d9532f;
+}
+
+.pixel-stage-frame {
+  width: 100%;
+  border: 3px solid #4a2338;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #fff7ea;
+  box-shadow: 0 4px 0 #e6cfb2;
+}
+
+.pixel-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.pixel-dialog-box {
+  margin-top: 14px;
+  padding: 12px 14px;
+  background: #ffffff;
+  border: 3px solid #4a2338;
+  border-radius: 10px;
+  box-shadow: 0 3px 0 #ead7be;
+}
+
+.pixel-dialog-text {
+  margin: 0;
+  font-size: 0.96rem;
+  font-weight: 800;
+  color: #3a1d2d;
+  line-height: 1.45;
+}
+
+.pixel-dish-hint {
+  margin: 6px 0 0;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #825b6e;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pixel-progress-bar {
+  margin-top: 14px;
+  display: grid;
+  grid-template-columns: repeat(16, 1fr);
+  gap: 4px;
+  padding: 6px;
+  background: #4a2338;
+  border-radius: 8px;
+}
+
+.pixel-progress-cell {
+  height: 11px;
+  border-radius: 2px;
+  background: #6d4158;
+  transition: background 0.2s ease;
+}
+
+.pixel-progress-cell.is-filled {
+  background: #ff8e4b;
+  box-shadow: 0 -2px 0 #ffd166 inset;
+}
+
+.pixel-loader-sub {
+  margin: 12px 0 0;
+  text-align: center;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #7c5b6a;
+}
+
+@media (max-width: 480px) {
+  .pixel-loader-card {
+    padding: 14px;
+  }
+
+  .pixel-dialog-text {
+    font-size: 0.9rem;
+  }
+}
