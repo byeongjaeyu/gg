@@ -11,11 +11,14 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import {
+  AlertCircle,
   BookMarked,
+  CheckCircle2,
   ChefHat,
   ChevronDown,
   ChevronUp,
   Clock,
+  Coins,
   ExternalLink,
   Flame,
   KeyRound,
@@ -40,16 +43,35 @@ import {
   signInWithGoogle,
   signOutUser,
 } from './firebase';
-import type { AnalyzeUsage, Recipe, SavedRecipe, YouTubeSearchItem } from './types';
+import type {
+  AnalyzeUsage,
+  PaymentConfig,
+  Recipe,
+  SavedRecipe,
+  UserWallet,
+  YouTubeSearchItem,
+} from './types';
 import { extractYouTubeVideoId } from './utils/cooking';
 import { CookingMode } from './components/CookingMode';
 import { ApiKeyModal } from './components/ApiKeyModal';
 import { PixelCookingLoader } from './components/PixelCookingLoader';
+import { CreditShopModal } from './components/CreditShopModal';
 
 const API_KEY_STORAGE = 'cookcut_gemini_api_key';
 const QUICK_SEARCH_KEYWORDS = ['제육볶음', '김치찌개', '닭도리탕', '알리오 올리오', '된장찌개', '계란볶음밥'];
 
 type ActiveTab = 'discover' | 'cookbook';
+
+interface PaymentResultModalState {
+  status: 'confirming' | 'success' | 'fail';
+  title: string;
+  message: string;
+  creditsAdded?: number;
+  balance?: number;
+  method?: string;
+  receiptUrl?: string;
+  isLive?: boolean;
+}
 
 export function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -76,6 +98,7 @@ export function App() {
   const [analyzingVideoId, setAnalyzingVideoId] = useState<string | null>(null);
   const [analyzingDishTitle, setAnalyzingDishTitle] = useState<string>('');
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
+  const [needsCreditsCta, setNeedsCreditsCta] = useState<boolean>(false);
 
   // In-app YouTube search state
   const [isSearchingYt, setIsSearchingYt] = useState<boolean>(false);
@@ -100,6 +123,12 @@ export function App() {
   const [apiKeyModalOpen, setApiKeyModalOpen] = useState<boolean>(false);
   const [isSavingCookbook, setIsSavingCookbook] = useState<boolean>(false);
 
+  // Toss Payments & Credit Wallet state
+  const [paymentConfig, setPaymentConfig] = useState<PaymentConfig | null>(null);
+  const [wallet, setWallet] = useState<UserWallet | null>(null);
+  const [creditShopOpen, setCreditShopOpen] = useState<boolean>(false);
+  const [paymentResult, setPaymentResult] = useState<PaymentResultModalState | null>(null);
+
   // Normalize 127.0.0.1 to localhost on load
   useEffect(() => {
     if (window.location.hostname === '127.0.0.1') {
@@ -109,7 +138,7 @@ export function App() {
     }
   }, []);
 
-  // Health check + ensure backend seeds curated recipes
+  // Health check, payment config, & curated recipes bootstrap
   useEffect(() => {
     let active = true;
     fetch('/api/health')
@@ -118,6 +147,15 @@ export function App() {
         if (active) {
           setHasServerKey(Boolean(d.hasServerGeminiKey));
           if (d.dailyQuota) setDailyQuota(d.dailyQuota);
+        }
+      })
+      .catch(() => {});
+
+    fetch('/api/payments/config')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((cfg) => {
+        if (active && cfg?.clientKey) {
+          setPaymentConfig(cfg as PaymentConfig);
         }
       })
       .catch(() => {});
@@ -206,6 +244,138 @@ export function App() {
       authUnsub();
     };
   }, []);
+
+  // Load server-authoritative credit wallet whenever signed-in user changes
+  useEffect(() => {
+    if (!user) {
+      setWallet(null);
+      return;
+    }
+    let active = true;
+    user
+      .getIdToken()
+      .then((idToken) =>
+        fetch('/api/wallet', {
+          headers: { Authorization: `Bearer ${idToken}` },
+        })
+      )
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (active && data?.wallet) {
+          setWallet(data.wallet as UserWallet);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [user]);
+
+  // Handle Toss Payments redirect callbacks (/payment/success & /payment/fail)
+  useEffect(() => {
+    const pathname = window.location.pathname;
+    if (pathname !== '/payment/success' && pathname !== '/payment/fail') return;
+
+    const params = new URLSearchParams(window.location.search);
+
+    if (pathname === '/payment/fail') {
+      const failMessage = params.get('message') || '결제가 취소되었거나 완료되지 않았습니다.';
+      const failCode = params.get('code') || '';
+      window.history.replaceState({}, '', '/');
+      setPaymentResult({
+        status: 'fail',
+        title: failCode === 'PAY_PROCESS_CANCELED' ? '결제가 취소되었습니다' : '결제에 실패했습니다',
+        message: failMessage,
+      });
+      return;
+    }
+
+    // /payment/success — wait until Firebase auth initializes
+    if (!authReady) return;
+    if (!user) {
+      setPaymentResult({
+        status: 'fail',
+        title: '로그인 확인이 필요합니다',
+        message: '결제 승인을 완료하려면 먼저 Google 로그인을 해주세요.',
+      });
+      return;
+    }
+
+    const paymentKey = params.get('paymentKey') || '';
+    const orderId = params.get('orderId') || '';
+    const amount = Number(params.get('amount') || 0);
+
+    if (!paymentKey || !orderId || !Number.isFinite(amount) || amount <= 0) {
+      window.history.replaceState({}, '', '/');
+      setPaymentResult({
+        status: 'fail',
+        title: '결제 정보가 올바르지 않습니다',
+        message: '필수 결제 승인 파라미터가 누락되었습니다. 다시 시도해 주세요.',
+      });
+      return;
+    }
+
+    let cancelled = false;
+    window.history.replaceState({}, '', '/');
+    setPaymentResult({
+      status: 'confirming',
+      title: '토스페이먼츠 결제 승인 확인 중...',
+      message: '잠시만 기다려 주세요. 승인이 완료되면 크레딧이 즉시 충전됩니다.',
+    });
+
+    (async () => {
+      try {
+        const idToken = await user.getIdToken();
+        const res = await fetch('/api/payments/confirm', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({ paymentKey, orderId, amount }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (cancelled) return;
+
+        if (!res.ok || !data.ok) {
+          setPaymentResult({
+            status: 'fail',
+            title: '결제 승인에 실패했습니다',
+            message: data.message || '결제 승인 처리 중 문제가 발생했습니다.',
+          });
+          return;
+        }
+
+        if (data.wallet) {
+          setWallet(data.wallet as UserWallet);
+        }
+        setNeedsCreditsCta(false);
+        setAnalyzeError(null);
+        setPaymentResult({
+          status: 'success',
+          title: `크레딧 ${data.creditsAdded}회가 충전되었습니다!`,
+          message: `${data.orderName || '쿡컷 AI 분석권'} 결제가 완료되었습니다.`,
+          creditsAdded: Number(data.creditsAdded || 0),
+          balance: Number(data.wallet?.credits ?? 0),
+          method: data.method || '결제',
+          receiptUrl: data.receiptUrl || '',
+          isLive: Boolean(data.isLive),
+        });
+      } catch {
+        if (!cancelled) {
+          setPaymentResult({
+            status: 'fail',
+            title: '네트워크 오류',
+            message: '결제 승인 확인 중 통신 오류가 발생했습니다. 잠시 후 충전 내역을 확인해 주세요.',
+          });
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, user]);
 
   // Deep link support: /r/:videoId
   useEffect(() => {
@@ -364,13 +534,20 @@ export function App() {
           setApiKeyModalOpen(true);
         } else if (data.code === 'AUTH_REQUIRED' || data.code === 'INVALID_AUTH_TOKEN') {
           await handleSignIn();
+        } else if (data.code === 'CREDITS_REQUIRED' || data.canPurchaseCredits) {
+          setNeedsCreditsCta(true);
+          setCreditShopOpen(true);
         }
         setAnalyzeError(data.message || '레시피 분석에 실패했습니다.');
         return;
       }
 
+      setNeedsCreditsCta(false);
       if (data.dailyQuota) {
         setDailyQuota(data.dailyQuota);
+      }
+      if (data.wallet) {
+        setWallet(data.wallet as UserWallet);
       }
 
       if (data.recipe) {
@@ -577,6 +754,20 @@ export function App() {
           </nav>
 
           <div className="header-actions">
+            <button
+              type="button"
+              className="btn credit-pill-btn compact"
+              onClick={() => setCreditShopOpen(true)}
+              title="AI 분석 크레딧 충전"
+            >
+              <Coins size={15} />
+              <span>
+                {user && wallet && wallet.credits > 0
+                  ? `크레딧 ${wallet.credits}`
+                  : '크레딧 충전'}
+              </span>
+            </button>
+
             {!hasServerKey && (
               <button
                 type="button"
@@ -777,15 +968,39 @@ export function App() {
                   )}
 
                   {hasServerKey && dailyQuota && (
-                    <p className="field-hint" style={{ marginBottom: 0 }}>
-                      오늘 무료 신규 분석 <strong>{dailyQuota.remaining}/{dailyQuota.limit}</strong>건 남음
-                      (로그인 계정당 하루 {dailyQuota.perUserLimit}편 · 이미 캐시된 레시피는 무제한)
-                    </p>
+                    <div className="quota-credit-row">
+                      <p className="field-hint" style={{ marginBottom: 0 }}>
+                        오늘 무료 분석 <strong>{dailyQuota.remaining}/{dailyQuota.limit}</strong>건 남음
+                        {user && wallet ? (
+                          <>
+                            {' '}· 내 크레딧 <strong>{wallet.credits}회</strong>
+                          </>
+                        ) : (
+                          <> (계정당 일 {dailyQuota.perUserLimit}편 · 캐시 레시피 무제한)</>
+                        )}
+                      </p>
+                      <button
+                        type="button"
+                        className="text-link-btn credit-inline-link"
+                        onClick={() => setCreditShopOpen(true)}
+                      >
+                        <Coins size={14} /> 크레딧 충전
+                      </button>
+                    </div>
                   )}
 
                   {analyzeError && (
-                    <div className="inline-error" role="alert">
-                      {analyzeError}
+                    <div className="inline-error inline-error-flex" role="alert">
+                      <span>{analyzeError}</span>
+                      {needsCreditsCta && (
+                        <button
+                          type="button"
+                          className="btn btn-primary compact"
+                          onClick={() => setCreditShopOpen(true)}
+                        >
+                          <Coins size={14} /> 크레딧 충전하기
+                        </button>
+                      )}
                     </div>
                   )}
                 </form>
@@ -1090,7 +1305,113 @@ export function App() {
             </span>
             <span>내 요리책</span>
           </button>
+          <button
+            type="button"
+            className={`mobile-tab-btn ${creditShopOpen ? 'is-active' : ''}`}
+            onClick={() => setCreditShopOpen(true)}
+          >
+            <span className="mobile-tab-icon-wrap">
+              <Coins size={20} />
+              {user && wallet && wallet.credits > 0 && (
+                <span className="mobile-tab-badge">{wallet.credits}</span>
+              )}
+            </span>
+            <span>크레딧 충전</span>
+          </button>
         </nav>
+      )}
+
+      <CreditShopModal
+        isOpen={creditShopOpen}
+        user={user}
+        paymentConfig={paymentConfig}
+        wallet={wallet}
+        onRequestSignIn={handleSignIn}
+        onClose={() => setCreditShopOpen(false)}
+      />
+
+      {paymentResult && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="결제 결과"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && paymentResult.status !== 'confirming') {
+              setPaymentResult(null);
+            }
+          }}
+        >
+          <div className="modal-card payment-result-card">
+            <div className={`payment-result-icon ${paymentResult.status}`}>
+              {paymentResult.status === 'confirming' ? (
+                <Loader2 size={32} className="spin" />
+              ) : paymentResult.status === 'success' ? (
+                <CheckCircle2 size={32} />
+              ) : (
+                <AlertCircle size={32} />
+              )}
+            </div>
+            <h2 className="payment-result-title">{paymentResult.title}</h2>
+            <p className="payment-result-msg">{paymentResult.message}</p>
+
+            {paymentResult.status === 'success' && (
+              <div className="payment-result-summary">
+                <div>
+                  <span>충전 크레딧</span>
+                  <strong>+{paymentResult.creditsAdded}회</strong>
+                </div>
+                <div>
+                  <span>현재 보유 잔액</span>
+                  <strong>{paymentResult.balance}회</strong>
+                </div>
+                {paymentResult.method && (
+                  <div>
+                    <span>결제 수단</span>
+                    <strong>
+                      {paymentResult.method}
+                      {!paymentResult.isLive && ' (테스트)'}
+                    </strong>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="payment-result-actions">
+              {paymentResult.receiptUrl && (
+                <a
+                  href={paymentResult.receiptUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn-ghost"
+                >
+                  영수증 보기 <ExternalLink size={14} />
+                </a>
+              )}
+              {paymentResult.status === 'fail' && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => {
+                    setPaymentResult(null);
+                    setCreditShopOpen(true);
+                  }}
+                >
+                  다시 시도하기
+                </button>
+              )}
+              {paymentResult.status !== 'confirming' && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => setPaymentResult(null)}
+                >
+                  확인
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
       )}
 
       <ApiKeyModal

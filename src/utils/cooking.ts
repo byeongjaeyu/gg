@@ -60,6 +60,116 @@ export function scaleAmount(
   return String(Math.round(rounded * 10) / 10);
 }
 
+export interface ScaledTextSegment {
+  text: string;
+  scaled: boolean;
+}
+
+const UNICODE_FRACTIONS: Record<string, number> = {
+  '½': 0.5,
+  '⅓': 1 / 3,
+  '⅔': 2 / 3,
+  '¼': 0.25,
+  '¾': 0.75,
+  '⅕': 0.2,
+};
+
+function parseCulinaryNumber(raw: string): number | null {
+  const s = raw.trim();
+  if (!s) return null;
+  if (s in UNICODE_FRACTIONS) return UNICODE_FRACTIONS[s];
+
+  // Mixed fraction e.g. "1과 1/2" or "1 1/2"
+  const mixedMatch = s.match(/^(\d+)\s*(?:과|와)?\s+(\d+)\s*\/\s*(\d+)$/);
+  if (mixedMatch) {
+    const whole = Number(mixedMatch[1]);
+    const num = Number(mixedMatch[2]);
+    const den = Number(mixedMatch[3]);
+    if (den > 0) return whole + num / den;
+  }
+
+  // Simple fraction e.g. "1/3"
+  const fracMatch = s.match(/^(\d+)\s*\/\s*(\d+)$/);
+  if (fracMatch) {
+    const num = Number(fracMatch[1]);
+    const den = Number(fracMatch[2]);
+    if (den > 0) return num / den;
+  }
+
+  const num = Number(s);
+  return Number.isFinite(num) && num > 0 ? num : null;
+}
+
+// Matches culinary quantities like "600ml", "1/3큰술", "2~3큰술", "1.5개", "3컵", "210g"
+// while explicitly excluding time (분/초/시간), temperature (도/℃), %, cm/mm, and step labels (1단계).
+const CULINARY_QTY_REGEX =
+  /(?<![0-9a-zA-Z.:/])(\d+\s*(?:과|와)\s*\d+\/\d+|\d+\/\d+|\d+(?:\.\d+)?|[½⅓⅔¼¾⅕])(?:\s*([~-])\s*(\d+\/\d+|\d+(?:\.\d+)?|[½⅓⅔¼¾⅕]))?\s*(kg|mL|ml|cc|oz|lb|g|L|l|테이블스푼|티스푼|큰술|작은술|스푼|숟가락|수저|종이컵|국자|주걱|공기|봉지|조각|줄기|송이|뿌리|마리|덩이|토막|바퀴|방울|포기|접시|그릇|꼬집|리터|컵|개|모|대|쪽|알|장|봉|팩|캔|통|줌|근|병|단|Ts|ts|T|t)(?![a-zA-Z0-9월일년주분초단계차회배%℃])/g;
+
+/**
+ * Splits recipe instruction/tip/note text into normal and scaled segments so quantities
+ * mentioned inside prose automatically adjust when the user changes servings.
+ */
+export function scaleRecipeTextSegments(
+  text: string,
+  baseServings: number,
+  targetServings: number
+): ScaledTextSegment[] {
+  if (!text) return [];
+  const safeBase = baseServings > 0 ? baseServings : 1;
+  if (Math.abs(targetServings - safeBase) < 0.001) {
+    return [{ text, scaled: false }];
+  }
+
+  const segments: ScaledTextSegment[] = [];
+  let lastIdx = 0;
+
+  for (const match of text.matchAll(CULINARY_QTY_REGEX)) {
+    const matchIndex = match.index ?? 0;
+    const fullMatch = match[0];
+    const firstRaw = match[1];
+    const rangeSep = match[2];
+    const secondRaw = match[3];
+    const unit = match[4];
+
+    // Guard against ambiguous single-letter units when immediately preceded by Korean non-food words
+    if (matchIndex > lastIdx) {
+      segments.push({ text: text.slice(lastIdx, matchIndex), scaled: false });
+    }
+
+    const firstVal = parseCulinaryNumber(firstRaw);
+    const secondVal = secondRaw ? parseCulinaryNumber(secondRaw) : null;
+
+    if (firstVal === null) {
+      segments.push({ text: fullMatch, scaled: false });
+    } else if (rangeSep && secondVal !== null) {
+      const s1 = scaleAmount(firstVal, safeBase, targetServings);
+      const s2 = scaleAmount(secondVal, safeBase, targetServings);
+      segments.push({ text: `${s1}${rangeSep}${s2}${unit}`, scaled: true });
+    } else {
+      const s1 = scaleAmount(firstVal, safeBase, targetServings);
+      segments.push({ text: `${s1}${unit}`, scaled: true });
+    }
+
+    lastIdx = matchIndex + fullMatch.length;
+  }
+
+  if (lastIdx < text.length) {
+    segments.push({ text: text.slice(lastIdx), scaled: false });
+  }
+
+  return segments.length > 0 ? segments : [{ text, scaled: false }];
+}
+
+export function scaleRecipeText(
+  text: string,
+  baseServings: number,
+  targetServings: number
+): string {
+  return scaleRecipeTextSegments(text, baseServings, targetServings)
+    .map((s) => s.text)
+    .join('');
+}
+
 export function formatSeconds(totalSeconds: number): string {
   const safe = Math.max(0, Math.floor(totalSeconds));
   const hrs = Math.floor(safe / 3600);

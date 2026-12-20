@@ -2443,7 +2443,7 @@ body {
     bottom: 0;
     z-index: 45;
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     background: rgba(255, 255, 255, 0.96);
     backdrop-filter: blur(14px);
     border-top: 1px solid var(--border-subtle);
@@ -2885,3 +2885,595 @@ body {
     font-size: 0.9rem;
   }
 }
+
+/* ============================================================================
+   AUTO-SCALED CULINARY QUANTITIES INSIDE INSTRUCTIONS & NOTES
+   ============================================================================ */
+.scaled-qty {
+  display: inline;
+  padding: 1px 6px;
+  margin: 0 1px;
+  border-radius: 6px;
+  background: rgba(217, 83, 47, 0.14);
+  color: #b53816;
+  font-weight: 800;
+}
+
+.ingredient-qty.is-scaled {
+  color: #b53816;
+  background: rgba(217, 83, 47, 0.12);
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+
+.fs-scaled-notice {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: #fff1e6;
+  border: 1px solid #f5c9b3;
+  color: #b53816;
+  font-size: 0.78rem;
+  font-weight: 700;
+  margin-bottom: 10px;
+}
+
+/* ============================================================================
+   TOSS PAYMENTS CREDIT SHOP & WALLET UI
+   ============================================================================ */
+.credit-pill-btn {
+  background: #fff4e8;
+  color: #b53816;
+  border: 1px solid #f2c9b0;
+  font-weight: 700;
+}
+
+.credit-pill-btn:hover {
+  background: #ffe8d4;
+  border-color: #e6a882;
+}
+
+.quota-credit-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  margin-top: 10px;
+}
+
+.credit-inline-link {
+  color: #c74723;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.inline-error-flex {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.credit-modal-backdrop {
+  padding: 16px;
+  align-items: center;
+}
+
+.modal-card.credit-modal-card {
+  width: min(720px, 100%);
+  max-width: 720px;
+  max-height: 92vh;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 22px;
+}
+
+.credit-modal-header {
+  padding: 20px 22px 16px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 0;
+  flex-shrink: 0;
+}
+
+.modal-title-group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.credit-modal-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #d9532f, #f08a4b);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.credit-modal-sub {
+  margin: 3px 0 0;
+  font-size: 0.83rem;
+  color: var(--text-muted);
+}
+
+.credit-modal-body {
+  padding: 18px 22px;
+  overflow-y: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.credit-modal-body > * {
+  flex-shrink: 0;
+}
+
+.wallet-status-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: #fff7ee;
+  border: 1px solid #f0dfd0;
+}
+
+.wallet-stat-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.wallet-stat-label {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.wallet-stat-val {
+  font-size: 0.98rem;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.wallet-stat-divider {
+  width: 1px;
+  height: 28px;
+  background: #e7d4c3;
+}
+
+.toss-test-pill {
+  margin-left: auto;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #eef4ff;
+  border: 1px solid #c7dbff;
+  color: #1b64da;
+  font-size: 0.74rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.credit-pkg-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.credit-pkg-card {
+  position: relative;
+  text-align: left;
+  padding: 15px;
+  border-radius: 16px;
+  border: 1.5px solid var(--border);
+  background: #ffffff;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+}
+
+.credit-pkg-card:hover {
+  border-color: #e4a386;
+  transform: translateY(-1px);
+}
+
+.credit-pkg-card.is-selected {
+  border-color: var(--accent);
+  background: #fff9f5;
+  box-shadow: 0 0 0 3px rgba(217, 83, 47, 0.14);
+}
+
+.credit-pkg-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.credit-pkg-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #f4ece3;
+  color: #6b5344;
+  white-space: nowrap;
+}
+
+.credit-pkg-badge.popular {
+  background: #d9532f;
+  color: #fff;
+}
+
+.credit-pkg-radio {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1.5px solid #d5c5b8;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: #fff;
+}
+
+.credit-pkg-radio.checked {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.credit-pkg-credits {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.credit-pkg-credits strong {
+  font-size: 1.45rem;
+  font-weight: 800;
+  color: var(--text);
+  line-height: 1.1;
+}
+
+.credit-pkg-credits span {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.credit-pkg-price {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.credit-pkg-price strong {
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: var(--accent);
+}
+
+.credit-pkg-price span {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.credit-pkg-desc {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.toss-widget-shell {
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: #ffffff;
+  overflow: hidden;
+}
+
+.toss-widget-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 12px 16px;
+  background: #faf6f1;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.toss-widget-header > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.toss-secure-note {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #2f7d4d;
+}
+
+.toss-widget-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 28px 16px;
+  color: var(--text-muted);
+  font-size: 0.86rem;
+}
+
+.toss-mount-box {
+  width: 100%;
+  min-height: 10px;
+}
+
+.toss-error-box {
+  margin: 12px 16px 16px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #fff2f0;
+  border: 1px solid #f7c5be;
+  color: #b42318;
+  font-size: 0.83rem;
+  font-weight: 600;
+}
+
+.credit-history-section {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.credit-history-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 4px 0;
+}
+
+.credit-history-list {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.credit-history-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #faf6f1;
+  font-size: 0.82rem;
+}
+
+.credit-history-row strong {
+  display: block;
+  color: var(--text);
+}
+
+.credit-history-row span {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.credit-history-right {
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.receipt-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 0.74rem;
+  color: var(--accent);
+  text-decoration: none;
+  font-weight: 700;
+}
+
+.credit-modal-footer {
+  padding: 14px 22px;
+  border-top: 1px solid var(--border);
+  background: #fffaf4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-shrink: 0;
+}
+
+.credit-footer-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.credit-footer-label {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.credit-footer-amount {
+  font-size: 1.2rem;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.credit-pay-btn {
+  min-width: 210px;
+  justify-content: center;
+  padding: 12px 20px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Payment Confirmation Result Modal */
+.payment-result-card {
+  width: min(420px, 100%);
+  text-align: center;
+  padding: 28px 24px 24px;
+}
+
+.payment-result-icon {
+  width: 60px;
+  height: 60px;
+  margin: 0 auto 14px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.payment-result-icon.confirming {
+  background: #eef4ff;
+  color: #1b64da;
+}
+
+.payment-result-icon.success {
+  background: #e9f9ef;
+  color: #18794e;
+}
+
+.payment-result-icon.fail {
+  background: #fff1f0;
+  color: #c62828;
+}
+
+.payment-result-title {
+  margin: 0 0 8px;
+  font-size: 1.22rem;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.payment-result-msg {
+  margin: 0 0 18px;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.payment-result-summary {
+  background: #faf6f1;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 12px 16px;
+  margin-bottom: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.86rem;
+}
+
+.payment-result-summary > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.payment-result-summary span {
+  color: var(--text-muted);
+}
+
+.payment-result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+@media (max-width: 640px) {
+  .header-actions .credit-pill-btn {
+    display: none;
+  }
+
+  .credit-modal-backdrop {
+    padding: 0;
+    align-items: flex-end;
+  }
+
+  .modal-card.credit-modal-card {
+    width: 100%;
+    max-width: 100%;
+    max-height: 92dvh;
+    border-radius: 22px 22px 0 0;
+  }
+
+  .credit-modal-header {
+    padding: 16px 16px 12px;
+  }
+
+  .credit-modal-body {
+    padding: 14px 16px;
+  }
+
+  .credit-pkg-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .toss-test-pill {
+    margin-left: 0;
+  }
+
+  .credit-modal-footer {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+    gap: 10px;
+  }
+
+  .credit-footer-summary {
+    flex-direction: row;
+    align-items: baseline;
+    justify-content: space-between;
+  }
+
+  .credit-pay-btn {
+    width: 100%;
+    min-width: 0;
+  }
+}
+

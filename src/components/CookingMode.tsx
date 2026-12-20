@@ -34,6 +34,8 @@ import {
   formatTimerLabel,
   playTimerDoneChime,
   scaleAmount,
+  scaleRecipeText,
+  scaleRecipeTextSegments,
 } from '../utils/cooking';
 import { TimerDock } from './TimerDock';
 
@@ -501,6 +503,28 @@ export function CookingMode({
     }
   };
 
+  const isServingsScaled = Math.abs(servings - (recipe.baseServings || 1)) >= 0.001;
+
+  const formatIngredientQty = (ing: { amount: number | null; unit: string }) => {
+    const scaled = scaleAmount(ing.amount, recipe.baseServings, servings);
+    if (scaled) return `${scaled}${ing.unit}`;
+    if (ing.unit) return scaleRecipeText(ing.unit, recipe.baseServings, servings);
+    return '적당량';
+  };
+
+  const renderScaledProse = (text: string) => {
+    const segments = scaleRecipeTextSegments(text, recipe.baseServings, servings);
+    return segments.map((seg, idx) =>
+      seg.scaled ? (
+        <mark key={idx} className="scaled-qty">
+          {seg.text}
+        </mark>
+      ) : (
+        <span key={idx}>{seg.text}</span>
+      )
+    );
+  };
+
   // =========================================================================
   // FULL-SCREEN ONE-TOUCH STEP-BY-STEP COOKING MODE (DEFAULT)
   // =========================================================================
@@ -732,8 +756,7 @@ export function CookingMode({
                 <ul className="ingredient-list">
                   {recipe.ingredients.map((ing, idx) => {
                     const isChecked = checkedIngredients.includes(ing.name);
-                    const scaled = scaleAmount(ing.amount, recipe.baseServings, servings);
-                    const quantityLabel = scaled ? `${scaled}${ing.unit}` : ing.unit || '적당량';
+                    const quantityLabel = formatIngredientQty(ing);
                     return (
                       <li
                         key={`${ing.name}-${idx}`}
@@ -753,9 +776,15 @@ export function CookingMode({
                               <span className="ingredient-name">{ing.name}</span>
                               {!ing.essential && <span className="optional-tag">선택</span>}
                             </div>
-                            {ing.note && <span className="ingredient-note">{ing.note}</span>}
+                            {ing.note && (
+                              <span className="ingredient-note">
+                                {renderScaledProse(ing.note)}
+                              </span>
+                            )}
                           </div>
-                          <span className="ingredient-qty">{quantityLabel}</span>
+                          <span className={`ingredient-qty ${isServingsScaled ? 'is-scaled' : ''}`}>
+                            {quantityLabel}
+                          </span>
                         </button>
                         {!isChecked && ing.coupangQuery && (
                           <a
@@ -807,8 +836,7 @@ export function CookingMode({
                 {peekIngredients && (
                   <div className="fs-peek-drawer">
                     {recipe.ingredients.map((ing, i) => {
-                      const scaled = scaleAmount(ing.amount, recipe.baseServings, servings);
-                      const qty = scaled ? `${scaled}${ing.unit}` : ing.unit || '적당량';
+                      const qty = formatIngredientQty(ing);
                       return (
                         <span key={`${ing.name}-${i}`} className="fs-peek-tag">
                           {ing.name} <strong>{qty}</strong>
@@ -818,13 +846,19 @@ export function CookingMode({
                   </div>
                 )}
 
+                {isServingsScaled && (
+                  <div className="fs-scaled-notice">
+                    {servings}인분 기준으로 설명 속 계량도 자동 환산됨 (원본 {recipe.baseServings}인분)
+                  </div>
+                )}
+
                 <h1 className="fs-step-big-title">{currentStep.title}</h1>
-                <p className="fs-step-big-text">{currentStep.instruction}</p>
+                <p className="fs-step-big-text">{renderScaledProse(currentStep.instruction)}</p>
 
                 {currentStep.tip && (
                   <div className="fs-step-tip-box">
                     <strong>셰프 팁</strong>
-                    <span>{currentStep.tip}</span>
+                    <span>{renderScaledProse(currentStep.tip)}</span>
                   </div>
                 )}
 
@@ -1313,8 +1347,7 @@ export function CookingMode({
             <ul className="ingredient-list">
               {recipe.ingredients.map((ing, idx) => {
                 const isChecked = checkedIngredients.includes(ing.name);
-                const scaled = scaleAmount(ing.amount, recipe.baseServings, servings);
-                const quantityLabel = scaled ? `${scaled}${ing.unit}` : ing.unit || '적당량';
+                const quantityLabel = formatIngredientQty(ing);
                 return (
                   <li
                     key={`${ing.name}-${idx}`}
@@ -1334,9 +1367,15 @@ export function CookingMode({
                           <span className="ingredient-name">{ing.name}</span>
                           {!ing.essential && <span className="optional-tag">선택</span>}
                         </div>
-                        {ing.note && <span className="ingredient-note">{ing.note}</span>}
+                        {ing.note && (
+                          <span className="ingredient-note">
+                            {renderScaledProse(ing.note)}
+                          </span>
+                        )}
                       </div>
-                      <span className="ingredient-qty">{quantityLabel}</span>
+                      <span className={`ingredient-qty ${isServingsScaled ? 'is-scaled' : ''}`}>
+                        {quantityLabel}
+                      </span>
                     </button>
 
                     {!isChecked && ing.coupangQuery && (
@@ -1360,7 +1399,11 @@ export function CookingMode({
             <div className="panel-header">
               <div>
                 <h2 className="panel-title">실전 조리 순서</h2>
-                <p className="panel-subtitle">단계를 누르면 전체화면 원터치 모드로 바로 이동합니다</p>
+                <p className="panel-subtitle">
+                  {isServingsScaled
+                    ? `${servings}인분 기준으로 설명 속 계량도 자동 환산되었습니다`
+                    : '단계를 누르면 전체화면 원터치 모드로 바로 이동합니다'}
+                </p>
               </div>
               <button
                 type="button"
@@ -1428,8 +1471,8 @@ export function CookingMode({
                       </div>
                     </div>
 
-                    <p className="step-instruction">{step.instruction}</p>
-                    {step.tip && <p className="step-tip">팁 · {step.tip}</p>}
+                    <p className="step-instruction">{renderScaledProse(step.instruction)}</p>
+                    {step.tip && <p className="step-tip">팁 · {renderScaledProse(step.tip)}</p>}
                   </li>
                 );
               })}

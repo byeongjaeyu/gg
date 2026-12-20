@@ -80,3 +80,43 @@ export interface YouTubeSearchItem {
   isCached: boolean;
 }
 
+export interface CreditPackage {
+  id: string;
+  name: string;
+  credits: number;
+  priceKrw: number;
+  pricePerUse: number;
+  badge: string;
+  popular?: boolean;
+  description: string;
+}
+
+export interface PaymentOrderSummary {
+  orderId: string;
+  orderName: string;
+  credits: number;
+  amount: number;
+  method: string;
+  approvedAt: string;
+  receiptUrl: string;
+  isLive: boolean;
+}
+
+export interface UserWallet {
+  credits: number;
+  totalPurchased: number;
+  totalUsed: number;
+  freeUsedToday: number;
+  freeLimitToday: number;
+  freeRemainingToday: number;
+  globalFreeRemaining: number;
+  orders: PaymentOrderSummary[];
+}
+
+export interface PaymentConfig {
+  provider: string;
+  clientKey: string;
+  isLive: boolean;
+  packages: CreditPackage[];
+}
+

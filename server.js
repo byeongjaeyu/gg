@@ -113,6 +113,178 @@ async function refundDailyQuota(date, clientKey) {
   }
 }
 
+// ============================================================================
+// TOSS PAYMENTS v2 & USER CREDIT WALLET (Server-Authoritative via Admin SDK)
+// ============================================================================
+// Public official Toss Payments documentation test widget keys are used as
+// fallback until live/merchant keys are mounted via Secret Manager / env vars.
+const TOSS_DOCS_TEST_CLIENT_KEY = 'test_gck_docs_Ovk5rk1EwkEbP0W43n07xlzm';
+const TOSS_DOCS_TEST_SECRET_KEY = 'test_gsk_docs_OaPz8L5KdmQXkzRz3y47BMw6';
+
+const TOSS_CLIENT_KEY = (process.env.TOSS_CLIENT_KEY || TOSS_DOCS_TEST_CLIENT_KEY).trim();
+const TOSS_SECRET_KEY = (process.env.TOSS_SECRET_KEY || TOSS_DOCS_TEST_SECRET_KEY).trim();
+const IS_TOSS_LIVE =
+  TOSS_CLIENT_KEY.startsWith('live_') && TOSS_SECRET_KEY.startsWith('live_');
+const IS_TOSS_KEY_MISMATCH =
+  TOSS_CLIENT_KEY.startsWith('live_') !== TOSS_SECRET_KEY.startsWith('live_');
+
+const CREDIT_PACKAGES = [
+  {
+    id: 'credits_10',
+    name: '쿡컷 AI 분석 10회권',
+    credits: 10,
+    priceKrw: 1900,
+    pricePerUse: 190,
+    badge: '가볍게 시작',
+    popular: false,
+    description: '유효기간 없음 · 신규 유튜브 요리 10편 즉시 분석',
+  },
+  {
+    id: 'credits_30',
+    name: '쿡컷 AI 분석 30회권',
+    credits: 30,
+    priceKrw: 4900,
+    pricePerUse: 163,
+    badge: '가장 인기',
+    popular: true,
+    description: '유효기간 없음 · 한 편당 163원 (14% 절약)',
+  },
+  {
+    id: 'credits_100',
+    name: '쿡컷 AI 분석 100회권',
+    credits: 100,
+    priceKrw: 12900,
+    pricePerUse: 129,
+    badge: '최대 32% 절약',
+    popular: false,
+    description: '유효기간 없음 · 한 편당 129원 대용량 팩',
+  },
+];
+
+function findCreditPackage(packageId) {
+  return CREDIT_PACKAGES.find((p) => p.id === packageId) || null;
+}
+
+async function verifyFirebaseUser(req) {
+  const authHeader =
+    typeof req.headers.authorization === 'string' ? req.headers.authorization.trim() : '';
+  if (!authHeader.startsWith('Bearer ')) {
+    return {
+      ok: false,
+      status: 401,
+      code: 'AUTH_REQUIRED',
+      message: 'Google 로그인 후 이용할 수 있습니다.',
+    };
+  }
+  try {
+    const idToken = authHeader.slice('Bearer '.length).trim();
+    const decoded = await adminAuth.verifyIdToken(idToken);
+    return { ok: true, user: decoded };
+  } catch {
+    return {
+      ok: false,
+      status: 401,
+      code: 'INVALID_AUTH_TOKEN',
+      message: '로그인 세션이 만료되었습니다. 다시 Google 로그인 후 시도해 주세요.',
+    };
+  }
+}
+
+async function getUserWalletSnapshot(uid) {
+  const date = getKstDateKey();
+  const [walletSnap, quotaSnap, ordersSnap] = await Promise.all([
+    db.collection('userWallets').doc(uid).get(),
+    db.collection('systemUsage').doc(`daily_${date}`).get(),
+    db
+      .collection('paymentOrders')
+      .where('uid', '==', uid)
+      .limit(20)
+      .get()
+      .catch(() => ({ docs: [] })),
+  ]);
+
+  const w = walletSnap.exists ? walletSnap.data() || {} : {};
+  const q = quotaSnap.exists ? quotaSnap.data() || {} : {};
+  const clients = typeof q.clients === 'object' && q.clients !== null ? q.clients : {};
+  const freeUsedToday = Number(clients[`uid_${uid}`] || 0);
+  const globalUsed = Number(q.globalCount || 0);
+
+  const orders = ordersSnap.docs
+    .map((d) => d.data())
+    .filter((o) => o && o.status === 'DONE')
+    .sort((a, b) => String(b.approvedAt || b.createdAt || '').localeCompare(String(a.approvedAt || a.createdAt || '')))
+    .slice(0, 10)
+    .map((o) => ({
+      orderId: o.orderId,
+      orderName: o.orderName,
+      credits: Number(o.credits || 0),
+      amount: Number(o.amount || 0),
+      method: o.method || '결제',
+      approvedAt: o.approvedAt || o.createdAt || '',
+      receiptUrl: o.receiptUrl || '',
+      isLive: Boolean(o.isLive),
+    }));
+
+  return {
+    credits: Number(w.credits || 0),
+    totalPurchased: Number(w.totalPurchased || 0),
+    totalUsed: Number(w.totalUsed || 0),
+    freeUsedToday,
+    freeLimitToday: DAILY_USER_LIMIT,
+    freeRemainingToday: Math.max(0, DAILY_USER_LIMIT - freeUsedToday),
+    globalFreeRemaining: Math.max(0, DAILY_GLOBAL_LIMIT - globalUsed),
+    orders,
+  };
+}
+
+async function deductUserCredit(uid) {
+  const ref = db.collection('userWallets').doc(uid);
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const data = snap.exists ? snap.data() || {} : {};
+    const currentCredits = Number(data.credits || 0);
+    if (currentCredits < 1) {
+      return { ok: false, remainingCredits: 0 };
+    }
+    const nextCredits = currentCredits - 1;
+    tx.set(
+      ref,
+      {
+        uid,
+        credits: nextCredits,
+        totalPurchased: Number(data.totalPurchased || 0),
+        totalUsed: Number(data.totalUsed || 0) + 1,
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+    return { ok: true, remainingCredits: nextCredits };
+  });
+}
+
+async function refundUserCredit(uid) {
+  const ref = db.collection('userWallets').doc(uid);
+  try {
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      const data = snap.exists ? snap.data() || {} : {};
+      tx.set(
+        ref,
+        {
+          uid,
+          credits: Number(data.credits || 0) + 1,
+          totalPurchased: Number(data.totalPurchased || 0),
+          totalUsed: Math.max(0, Number(data.totalUsed || 0) - 1),
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+    });
+  } catch (err) {
+    console.error('Credit refund failed:', err?.message || err);
+  }
+}
+
 const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
 const ALLOWED_MODELS = {
   'gemini-3.5-flash-lite': { inputPerMillion: 0.3, outputPerMillion: 2.5 },
@@ -423,6 +595,10 @@ const RECIPE_RESPONSE_SCHEMA = {
 
 const app = express();
 app.use(express.json({ limit: '1mb' }));
+app.use((_req, res, next) => {
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  next();
+});
 
 app.get('/api/health', async (_req, res) => {
   const dailyQuota = await getDailyQuotaSnapshot();
@@ -430,7 +606,360 @@ app.get('/api/health', async (_req, res) => {
     status: 'ok',
     hasServerGeminiKey: Boolean(process.env.GEMINI_API_KEY),
     dailyQuota,
+    payments: {
+      provider: 'tosspayments',
+      isLive: IS_TOSS_LIVE,
+    },
   });
+});
+
+app.get('/api/payments/config', (_req, res) => {
+  res.json({
+    provider: 'tosspayments',
+    clientKey: TOSS_CLIENT_KEY,
+    isLive: IS_TOSS_LIVE,
+    packages: CREDIT_PACKAGES,
+  });
+});
+
+app.get('/api/wallet', async (req, res) => {
+  const authResult = await verifyFirebaseUser(req);
+  if (!authResult.ok) {
+    return res.status(authResult.status).json({
+      code: authResult.code,
+      message: authResult.message,
+    });
+  }
+  try {
+    const wallet = await getUserWalletSnapshot(authResult.user.uid);
+    res.json({ wallet, isLive: IS_TOSS_LIVE });
+  } catch (err) {
+    console.error('GET /api/wallet error:', err);
+    res.status(500).json({ message: '지갑 정보를 불러오지 못했습니다.' });
+  }
+});
+
+app.post('/api/payments/orders', async (req, res) => {
+  const authResult = await verifyFirebaseUser(req);
+  if (!authResult.ok) {
+    return res.status(authResult.status).json({
+      code: authResult.code,
+      message: authResult.message,
+    });
+  }
+  if (IS_TOSS_KEY_MISMATCH) {
+    return res.status(500).json({
+      code: 'TOSS_KEY_MISMATCH',
+      message: '결제 키 설정이 일치하지 않습니다. 관리자에게 문의해 주세요.',
+    });
+  }
+
+  const { packageId } = req.body || {};
+  const pkg = findCreditPackage(typeof packageId === 'string' ? packageId : '');
+  if (!pkg) {
+    return res.status(400).json({
+      code: 'INVALID_PACKAGE',
+      message: '올바른 크레딧 상품을 선택해 주세요.',
+    });
+  }
+
+  try {
+    const uid = authResult.user.uid;
+    const orderId = `cookcut_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
+    const nowIso = new Date().toISOString();
+
+    await db.collection('paymentOrders').doc(orderId).set({
+      orderId,
+      uid,
+      email: authResult.user.email || '',
+      displayName: authResult.user.name || '',
+      packageId: pkg.id,
+      orderName: pkg.name,
+      credits: pkg.credits,
+      amount: pkg.priceKrw,
+      status: 'PENDING',
+      isLive: IS_TOSS_LIVE,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+
+    res.json({
+      orderId,
+      orderName: pkg.name,
+      amount: pkg.priceKrw,
+      credits: pkg.credits,
+      customerKey: `uid_${uid.replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 40)}`,
+      customerEmail: authResult.user.email || undefined,
+      customerName: authResult.user.name || '쿡컷 회원',
+      isLive: IS_TOSS_LIVE,
+    });
+  } catch (err) {
+    console.error('POST /api/payments/orders error:', err);
+    res.status(500).json({
+      code: 'ORDER_CREATE_FAILED',
+      message: '결제 주문을 생성하지 못했습니다. 잠시 후 다시 시도해 주세요.',
+    });
+  }
+});
+
+app.post('/api/payments/confirm', async (req, res) => {
+  const authResult = await verifyFirebaseUser(req);
+  if (!authResult.ok) {
+    return res.status(authResult.status).json({
+      code: authResult.code,
+      message: authResult.message,
+    });
+  }
+  if (IS_TOSS_KEY_MISMATCH) {
+    return res.status(500).json({
+      code: 'TOSS_KEY_MISMATCH',
+      message: '결제 키 설정이 일치하지 않습니다. 관리자에게 문의해 주세요.',
+    });
+  }
+
+  const paymentKey = typeof req.body?.paymentKey === 'string' ? req.body.paymentKey.trim() : '';
+  const orderId = typeof req.body?.orderId === 'string' ? req.body.orderId.trim() : '';
+  const clientAmount = Number(req.body?.amount);
+
+  if (!paymentKey || !orderId || !Number.isFinite(clientAmount) || clientAmount <= 0) {
+    return res.status(400).json({
+      code: 'INVALID_CONFIRM_PARAMS',
+      message: '결제 승인 요청 정보가 올바르지 않습니다.',
+    });
+  }
+
+  const uid = authResult.user.uid;
+  const orderRef = db.collection('paymentOrders').doc(orderId);
+
+  try {
+    // 1. Atomic check & lock order against stored authoritative amount
+    const lockResult = await db.runTransaction(async (tx) => {
+      const snap = await tx.get(orderRef);
+      if (!snap.exists) {
+        return { kind: 'NOT_FOUND' };
+      }
+      const order = snap.data() || {};
+      if (order.uid !== uid) {
+        return { kind: 'FORBIDDEN' };
+      }
+      if (order.status === 'DONE') {
+        return { kind: 'ALREADY_DONE', order };
+      }
+      if (order.status === 'CONFIRMING') {
+        return { kind: 'IN_PROGRESS' };
+      }
+      if (Number(order.amount) !== clientAmount) {
+        return { kind: 'AMOUNT_MISMATCH', expected: Number(order.amount) };
+      }
+      tx.update(orderRef, {
+        status: 'CONFIRMING',
+        paymentKey,
+        updatedAt: new Date().toISOString(),
+      });
+      return { kind: 'LOCKED', order };
+    });
+
+    if (lockResult.kind === 'NOT_FOUND') {
+      return res.status(404).json({ code: 'ORDER_NOT_FOUND', message: '주문 정보를 찾을 수 없습니다.' });
+    }
+    if (lockResult.kind === 'FORBIDDEN') {
+      return res.status(403).json({ code: 'ORDER_FORBIDDEN', message: '본인의 결제 주문만 승인할 수 있습니다.' });
+    }
+    if (lockResult.kind === 'AMOUNT_MISMATCH') {
+      return res.status(400).json({
+        code: 'AMOUNT_MISMATCH',
+        message: '결제 금액이 주문 정보와 일치하지 않아 승인이 차단되었습니다.',
+      });
+    }
+    if (lockResult.kind === 'IN_PROGRESS') {
+      return res.status(409).json({
+        code: 'ALREADY_PROCESSING',
+        message: '결제 승인이 이미 처리 중입니다. 잠시 후 확인해 주세요.',
+      });
+    }
+    if (lockResult.kind === 'ALREADY_DONE') {
+      const wallet = await getUserWalletSnapshot(uid);
+      return res.json({
+        ok: true,
+        alreadyConfirmed: true,
+        creditsAdded: Number(lockResult.order.credits || 0),
+        orderName: lockResult.order.orderName,
+        amount: Number(lockResult.order.amount || 0),
+        method: lockResult.order.method || '결제',
+        receiptUrl: lockResult.order.receiptUrl || '',
+        approvedAt: lockResult.order.approvedAt || '',
+        isLive: Boolean(lockResult.order.isLive),
+        wallet,
+      });
+    }
+
+    const order = lockResult.order;
+
+    // 2. Call Toss Payments Server-to-Server Confirm API
+    const encodedSecret = Buffer.from(`${TOSS_SECRET_KEY}:`).toString('base64');
+    const tossRes = await fetch('https://api.tosspayments.com/v1/payments/confirm', {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${encodedSecret}`,
+        'Content-Type': 'application/json',
+        'Idempotency-Key': orderId,
+      },
+      body: JSON.stringify({
+        paymentKey,
+        orderId,
+        amount: Number(order.amount),
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+
+    const tossData = await tossRes.json().catch(() => ({}));
+    if (!tossRes.ok) {
+      await orderRef.update({
+        status: 'FAILED',
+        failCode: String(tossData?.code || `HTTP_${tossRes.status}`),
+        failMessage: String(tossData?.message || '결제 승인에 실패했습니다.'),
+        updatedAt: new Date().toISOString(),
+      });
+      return res.status(400).json({
+        code: tossData?.code || 'TOSS_CONFIRM_FAILED',
+        message: tossData?.message || '토스페이먼츠 결제 승인에 실패했습니다.',
+      });
+    }
+
+    if (Number(tossData?.totalAmount) !== Number(order.amount) || tossData?.status !== 'DONE') {
+      await orderRef.update({
+        status: 'FAILED',
+        failCode: 'UNEXPECTED_TOSS_STATUS',
+        failMessage: `예상치 못한 결제 상태(${tossData?.status || 'unknown'})입니다.`,
+        updatedAt: new Date().toISOString(),
+      });
+      return res.status(400).json({
+        code: 'UNEXPECTED_TOSS_STATUS',
+        message: '결제 승인 상태 검증에 실패했습니다.',
+      });
+    }
+
+    const methodLabel = tossData?.easyPay?.provider
+      ? `${tossData.method || '간편결제'} (${tossData.easyPay.provider})`
+      : String(tossData?.method || '카드');
+    const receiptUrl = typeof tossData?.receipt?.url === 'string' ? tossData.receipt.url : '';
+    const approvedAt = typeof tossData?.approvedAt === 'string' ? tossData.approvedAt : new Date().toISOString();
+
+    // 3. Atomically mark order DONE and grant credits to userWallets/{uid}
+    const walletRef = db.collection('userWallets').doc(uid);
+    await db.runTransaction(async (tx) => {
+      const [freshOrderSnap, walletSnap] = await Promise.all([
+        tx.get(orderRef),
+        tx.get(walletRef),
+      ]);
+      if (freshOrderSnap.data()?.status === 'DONE') return;
+
+      const w = walletSnap.exists ? walletSnap.data() || {} : {};
+      const nextCredits = Number(w.credits || 0) + Number(order.credits || 0);
+      const nextPurchased = Number(w.totalPurchased || 0) + Number(order.credits || 0);
+
+      tx.update(orderRef, {
+        status: 'DONE',
+        paymentKey,
+        method: methodLabel,
+        tossStatus: tossData.status,
+        receiptUrl,
+        approvedAt,
+        updatedAt: new Date().toISOString(),
+      });
+
+      tx.set(
+        walletRef,
+        {
+          uid,
+          credits: nextCredits,
+          totalPurchased: nextPurchased,
+          totalUsed: Number(w.totalUsed || 0),
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+    });
+
+    const wallet = await getUserWalletSnapshot(uid);
+    res.json({
+      ok: true,
+      alreadyConfirmed: false,
+      creditsAdded: Number(order.credits || 0),
+      orderName: order.orderName,
+      amount: Number(order.amount || 0),
+      method: methodLabel,
+      receiptUrl,
+      approvedAt,
+      isLive: IS_TOSS_LIVE,
+      wallet,
+    });
+  } catch (err) {
+    console.error('POST /api/payments/confirm error:', err);
+    await orderRef
+      .update({
+        status: 'FAILED',
+        failCode: 'SERVER_CONFIRM_ERROR',
+        failMessage: '서버 승인 처리 중 오류가 발생했습니다.',
+        updatedAt: new Date().toISOString(),
+      })
+      .catch(() => {});
+    res.status(500).json({
+      code: 'SERVER_CONFIRM_ERROR',
+      message: '결제 승인 처리 중 오류가 발생했습니다. 잠시 후 다시 확인해 주세요.',
+    });
+  }
+});
+
+// Toss Payments webhook (re-verifies payment status directly against Toss API)
+app.post('/api/payments/webhook', async (req, res) => {
+  try {
+    const eventType = req.body?.eventType;
+    const data = req.body?.data || {};
+    const paymentKey = typeof data.paymentKey === 'string' ? data.paymentKey.trim() : '';
+    const orderId = typeof data.orderId === 'string' ? data.orderId.trim() : '';
+
+    if (!paymentKey || !orderId) {
+      return res.status(200).json({ received: true });
+    }
+
+    const orderRef = db.collection('paymentOrders').doc(orderId);
+    const orderSnap = await orderRef.get();
+    if (!orderSnap.exists) {
+      return res.status(200).json({ received: true });
+    }
+
+    // Never trust webhook body blindly — verify directly via Toss API
+    const encodedSecret = Buffer.from(`${TOSS_SECRET_KEY}:`).toString('base64');
+    const verifyRes = await fetch(
+      `https://api.tosspayments.com/v1/payments/${encodeURIComponent(paymentKey)}`,
+      {
+        headers: { Authorization: `Basic ${encodedSecret}` },
+        signal: AbortSignal.timeout(10000),
+      }
+    );
+    if (!verifyRes.ok) {
+      return res.status(200).json({ received: true, verified: false });
+    }
+    const verified = await verifyRes.json().catch(() => ({}));
+    if (verified.orderId !== orderId) {
+      return res.status(200).json({ received: true, verified: false });
+    }
+
+    await orderRef.update({
+      tossStatus: String(verified.status || ''),
+      webhookEventType: String(eventType || ''),
+      status: verified.status === 'CANCELED' || verified.status === 'PARTIAL_CANCELED'
+        ? 'CANCELED'
+        : orderSnap.data()?.status || 'DONE',
+      updatedAt: new Date().toISOString(),
+    });
+
+    res.status(200).json({ received: true, verified: true });
+  } catch (err) {
+    console.error('POST /api/payments/webhook error:', err);
+    res.status(200).json({ received: true });
+  }
 });
 
 const SEARCH_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -614,10 +1143,10 @@ app.get('/api/recipes', async (_req, res) => {
     const recipes = snap.docs
       .map((d) => d.data())
       .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
-    res.json({ recipes });
+    res.json({ recipes: recipes.length > 0 ? recipes : CURATED_RECIPES });
   } catch (err) {
-    console.error('GET /api/recipes error:', err);
-    res.status(500).json({ message: '레시피 목록을 불러오지 못했습니다.' });
+    console.error('GET /api/recipes error (falling back to curated):', err?.message || err);
+    res.json({ recipes: CURATED_RECIPES });
   }
 });
 
@@ -630,11 +1159,15 @@ app.get('/api/recipes/:videoId', async (req, res) => {
     await ensureCuratedRecipesSeeded();
     const doc = await db.collection('recipes').doc(videoId).get();
     if (!doc.exists || doc.data()?.isPublic !== true) {
+      const curated = CURATED_RECIPES.find((r) => r.videoId === videoId);
+      if (curated) return res.json({ recipe: curated });
       return res.status(404).json({ message: '아직 분석되지 않은 레시피입니다.' });
     }
     res.json({ recipe: doc.data() });
   } catch (err) {
-    console.error('GET /api/recipes/:videoId error:', err);
+    const curated = CURATED_RECIPES.find((r) => r.videoId === videoId);
+    if (curated) return res.json({ recipe: curated });
+    console.error('GET /api/recipes/:videoId error:', err?.message || err);
     res.status(500).json({ message: '레시피를 조회하지 못했습니다.' });
   }
 });
@@ -642,6 +1175,24 @@ app.get('/api/recipes/:videoId', async (req, res) => {
 app.post('/api/analyze', async (req, res) => {
   let reservedDate = null;
   let reservedClientKey = null;
+  let reservedCreditUid = null;
+  let billingSource = 'byok';
+
+  const refundReservedUsage = async () => {
+    if (reservedDate && reservedClientKey) {
+      const d = reservedDate;
+      const k = reservedClientKey;
+      reservedDate = null;
+      reservedClientKey = null;
+      await refundDailyQuota(d, k);
+    }
+    if (reservedCreditUid) {
+      const uid = reservedCreditUid;
+      reservedCreditUid = null;
+      await refundUserCredit(uid);
+    }
+  };
+
   try {
     await ensureCuratedRecipesSeeded();
     const { youtubeUrl, rawText, model, forceRefresh } = req.body || {};
@@ -658,6 +1209,7 @@ app.post('/api/analyze', async (req, res) => {
       return res.json({
         recipe: existingDoc.data(),
         cached: true,
+        billingSource: 'cache',
         usage: {
           model: 'cache',
           promptTokens: 0,
@@ -668,26 +1220,17 @@ app.post('/api/analyze', async (req, res) => {
     }
 
     // Require authenticated Google user for any new (non-cached) video analysis
-    const authHeader = typeof req.headers.authorization === 'string'
-      ? req.headers.authorization.trim()
-      : '';
-    if (!authHeader.startsWith('Bearer ')) {
-      return res.status(401).json({
-        code: 'AUTH_REQUIRED',
-        message: '신규 유튜브 영상 분석은 Google 로그인 후 이용할 수 있습니다.',
+    const authResult = await verifyFirebaseUser(req);
+    if (!authResult.ok) {
+      return res.status(authResult.status).json({
+        code: authResult.code,
+        message:
+          authResult.code === 'AUTH_REQUIRED'
+            ? '신규 유튜브 영상 분석은 Google 로그인 후 이용할 수 있습니다.'
+            : authResult.message,
       });
     }
-
-    let decodedToken;
-    try {
-      const idToken = authHeader.slice('Bearer '.length).trim();
-      decodedToken = await adminAuth.verifyIdToken(idToken);
-    } catch {
-      return res.status(401).json({
-        code: 'INVALID_AUTH_TOKEN',
-        message: '로그인 세션이 만료되었습니다. 다시 Google 로그인 후 시도해 주세요.',
-      });
-    }
+    const decodedToken = authResult.user;
 
     const headerKey = typeof req.headers['x-gemini-api-key'] === 'string'
       ? req.headers['x-gemini-api-key'].trim()
@@ -701,23 +1244,33 @@ app.post('/api/analyze', async (req, res) => {
       });
     }
 
-    // Enforce global & per-user daily hard caps keyed by verified Firebase UID
+    // Enforce global & per-user daily free quota first; fall back to paid credits if exhausted
     const usingServerKey = !headerKey && Boolean(serverKey);
     if (usingServerKey) {
       const userQuotaKey = `uid_${decodedToken.uid}`;
       const quota = await reserveDailyQuota(userQuotaKey);
-      if (!quota.ok) {
-        const msg =
-          quota.reason === 'DAILY_GLOBAL_LIMIT'
-            ? `오늘의 무료 신규 영상 분석 한도(${DAILY_GLOBAL_LIMIT}건)가 모두 소진되었습니다. 내일 자정(KST)에 초기화되며, 이미 분석된 캐시 레시피는 무제한으로 보실 수 있습니다.`
-            : `계정당 하루 최대 ${DAILY_USER_LIMIT}편의 신규 영상만 분석할 수 있습니다. 내일 자정(KST)에 초기화되며, 캐시된 레시피는 무제한 무료입니다.`;
-        return res.status(429).json({
-          code: quota.reason,
-          message: msg,
-        });
+      if (quota.ok) {
+        reservedDate = quota.date;
+        reservedClientKey = userQuotaKey;
+        billingSource = 'free_daily';
+      } else {
+        const creditDeduction = await deductUserCredit(decodedToken.uid);
+        if (creditDeduction.ok) {
+          reservedCreditUid = decodedToken.uid;
+          billingSource = 'paid_credit';
+        } else {
+          const msg =
+            quota.reason === 'DAILY_GLOBAL_LIMIT'
+              ? `오늘의 무료 신규 영상 분석 한도(${DAILY_GLOBAL_LIMIT}건)가 모두 소진되었습니다. 크레딧을 충전하면 대기 없이 바로 분석할 수 있어요!`
+              : `오늘 무료 분석(${DAILY_USER_LIMIT}편)을 모두 사용했습니다. 크레딧을 충전하거나 내일 자정(KST)에 다시 이용해 주세요!`;
+          return res.status(402).json({
+            code: 'CREDITS_REQUIRED',
+            quotaReason: quota.reason,
+            canPurchaseCredits: true,
+            message: msg,
+          });
+        }
       }
-      reservedDate = quota.date;
-      reservedClientKey = userQuotaKey;
     }
 
     const selectedModel = ALLOWED_MODELS[model] ? model : DEFAULT_MODEL;
@@ -733,7 +1286,7 @@ app.post('/api/analyze', async (req, res) => {
       '규칙:',
       '1. 모든 텍스트는 자연스러운 한국어로 작성하세요.',
       '2. 재료 계량(amount)은 인분 조절이 가능하도록 숫자(예: 0.5, 1, 200)와 단위(unit)를 분리하세요. 약간/적당량만 amount를 null로 두세요.',
-      '3. 조리 단계(steps)는 주방에서 한눈에 읽을 수 있도록 1~2문장으로 핵심 동작·불 세기·시간을 명확히 적으세요.',
+      '3. 조리 단계(steps)는 주방에서 한눈에 읽을 수 있도록 1~2문장으로 핵심 동작·불 세기·시간을 명확히 적으세요. 단계에 재료 양을 언급할 때는 숫자와 단위를 붙여 적으세요(예: 물 600ml, 간장 2큰술).',
       '4. 끓이기, 볶기, 삶기, 재우기, 오븐/에어프라이어 등 대기 시간이 언급되면 반드시 timerSeconds(초)를 채우세요.',
       '5. 영상에서 각 단계가 시작되는 시점(timestampSeconds)을 초 단위로 추정해 채우세요.',
     ].join('\n');
@@ -776,10 +1329,7 @@ app.post('/api/analyze', async (req, res) => {
 
     const geminiJson = await geminiRes.json().catch(() => ({}));
     if (!geminiRes.ok) {
-      if (reservedDate && reservedClientKey) {
-        await refundDailyQuota(reservedDate, reservedClientKey);
-        reservedDate = null;
-      }
+      await refundReservedUsage();
       const errMsg = geminiJson?.error?.message || `Gemini API 오류 (${geminiRes.status})`;
       return res.status(geminiRes.status === 400 || geminiRes.status === 401 || geminiRes.status === 403 ? 400 : 502).json({
         code: 'GEMINI_ERROR',
@@ -789,10 +1339,7 @@ app.post('/api/analyze', async (req, res) => {
 
     const candidateText = geminiJson?.candidates?.[0]?.content?.parts?.[0]?.text;
     if (!candidateText) {
-      if (reservedDate && reservedClientKey) {
-        await refundDailyQuota(reservedDate, reservedClientKey);
-        reservedDate = null;
-      }
+      await refundReservedUsage();
       return res.status(502).json({
         code: 'EMPTY_RESPONSE',
         message: '영상에서 레시피 정보를 추출하지 못했습니다. 설명란 텍스트를 함께 붙여넣어 다시 시도해 보세요.',
@@ -803,10 +1350,7 @@ app.post('/api/analyze', async (req, res) => {
     try {
       parsed = JSON.parse(candidateText);
     } catch {
-      if (reservedDate && reservedClientKey) {
-        await refundDailyQuota(reservedDate, reservedClientKey);
-        reservedDate = null;
-      }
+      await refundReservedUsage();
       return res.status(502).json({
         code: 'PARSE_ERROR',
         message: 'AI 응답을 레시피 형식으로 변환하지 못했습니다. 다시 시도해 주세요.',
@@ -814,10 +1358,7 @@ app.post('/api/analyze', async (req, res) => {
     }
 
     if (parsed?.isCookingVideo === false) {
-      if (reservedDate && reservedClientKey) {
-        await refundDailyQuota(reservedDate, reservedClientKey);
-        reservedDate = null;
-      }
+      await refundReservedUsage();
       return res.status(422).json({
         code: 'NOT_COOKING_VIDEO',
         message: '요리·레시피 영상이 아닌 것 같아요. 실제 음식 만드는 유튜브 영상이나 쇼츠를 선택해 주세요!',
@@ -832,10 +1373,7 @@ app.post('/api/analyze', async (req, res) => {
     );
 
     if (recipe.steps.length === 0) {
-      if (reservedDate && reservedClientKey) {
-        await refundDailyQuota(reservedDate, reservedClientKey);
-        reservedDate = null;
-      }
+      await refundReservedUsage();
       return res.status(422).json({
         code: 'NO_STEPS',
         message: '조리 순서를 찾지 못했습니다. 요리 영상 링크가 맞는지 확인하거나 설명란 텍스트를 함께 입력해 주세요.',
@@ -851,12 +1389,17 @@ app.post('/api/analyze', async (req, res) => {
       (promptTokens / 1_000_000) * pricing.inputPerMillion +
       (outputTokens / 1_000_000) * pricing.outputPerMillion;
     const estimatedCostKrw = Math.round(usdCost * 1400 * 10) / 10;
-    const dailyQuota = await getDailyQuotaSnapshot();
+    const [dailyQuota, wallet] = await Promise.all([
+      getDailyQuotaSnapshot(),
+      getUserWalletSnapshot(decodedToken.uid),
+    ]);
 
     res.json({
       recipe,
       cached: false,
+      billingSource,
       dailyQuota,
+      wallet,
       usage: {
         model: selectedModel,
         promptTokens,
@@ -865,9 +1408,7 @@ app.post('/api/analyze', async (req, res) => {
       },
     });
   } catch (err) {
-    if (reservedDate && reservedClientKey) {
-      await refundDailyQuota(reservedDate, reservedClientKey);
-    }
+    await refundReservedUsage();
     console.error('POST /api/analyze error:', err);
     res.status(500).json({
       code: 'SERVER_ERROR',
