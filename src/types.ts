@@ -29,7 +29,7 @@ export interface Recipe {
   category: string;
   ingredients: Ingredient[];
   steps: CookingStep[];
-  sourceType: 'gemini_video' | 'gemini_text' | 'curated';
+  sourceType: 'gemini_video' | 'gemini_text' | 'curated' | 'community';
   isPublic: boolean;
   createdAt: string;
 }
@@ -119,4 +119,52 @@ export interface PaymentConfig {
   isLive: boolean;
   packages: CreditPackage[];
 }
+
+export interface ChefProfile {
+  uid: string;
+  displayName: string;
+  photoURL: string;
+  bio: string;
+  followerCount: number;
+  followingCount: number;
+  postCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CommunityPost {
+  id: string;
+  authorId: string;
+  authorName: string;
+  authorPhotoURL: string;
+  title: string;
+  summary: string;
+  category: string;
+  difficulty: '쉬움' | '보통' | '도전';
+  baseServings: number;
+  prepMinutes: number;
+  coverImage: string;
+  youtubeUrl: string;
+  ingredients: Ingredient[];
+  steps: CookingStep[];
+  likeCount: number;
+  commentCount: number;
+  viewerLiked?: boolean;
+  viewerFollowingAuthor?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CommunityComment {
+  id: string;
+  postId: string;
+  authorId: string;
+  authorName: string;
+  authorPhotoURL: string;
+  content: string;
+  likeCount: number;
+  viewerLiked?: boolean;
+  createdAt: string;
+}
+
 

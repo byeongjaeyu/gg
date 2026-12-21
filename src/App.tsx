@@ -26,6 +26,7 @@ import {
   Lock,
   LogIn,
   LogOut,
+  MessageSquareText,
   Search,
   Sparkles,
   Trash2,
@@ -45,6 +46,7 @@ import {
 } from './firebase';
 import type {
   AnalyzeUsage,
+  CommunityPost,
   PaymentConfig,
   Recipe,
   SavedRecipe,
@@ -52,16 +54,21 @@ import type {
   YouTubeSearchItem,
 } from './types';
 import { extractYouTubeVideoId } from './utils/cooking';
+import { communityPostToRecipe } from './utils/community';
 import { CookingMode } from './components/CookingMode';
 import { ApiKeyModal } from './components/ApiKeyModal';
 import { PixelCookingLoader } from './components/PixelCookingLoader';
 import { CreditShopModal } from './components/CreditShopModal';
 import { PwaInstallPrompt } from './components/PwaInstallPrompt';
+import { CommunityBoard } from './components/CommunityBoard';
+import { CommunityComposerModal } from './components/CommunityComposerModal';
+import { CommunityPostModal } from './components/CommunityPostModal';
+import { ChefProfileModal } from './components/ChefProfileModal';
 
 const API_KEY_STORAGE = 'cookcut_gemini_api_key';
 const QUICK_SEARCH_KEYWORDS = ['제육볶음', '김치찌개', '닭도리탕', '알리오 올리오', '된장찌개', '계란볶음밥'];
 
-type ActiveTab = 'discover' | 'cookbook';
+type ActiveTab = 'discover' | 'community' | 'cookbook';
 
 interface PaymentResultModalState {
   status: 'confirming' | 'success' | 'fail';
@@ -90,6 +97,17 @@ export function App() {
   const [selectedRecipe, setSelectedRecipe] = useState<Recipe | null>(null);
   const [lastUsage, setLastUsage] = useState<AnalyzeUsage | null>(null);
   const [categoryFilter, setCategoryFilter] = useState<string>('전체');
+
+  // Community Board, Composer, Post Detail & Chef Profile state
+  const [communityRefreshNonce, setCommunityRefreshNonce] = useState<number>(0);
+  const [composerOpen, setComposerOpen] = useState<boolean>(false);
+  const [editingPost, setEditingPost] = useState<CommunityPost | null>(null);
+  const [activePostModal, setActivePostModal] = useState<{
+    postId: string;
+    initialPost?: CommunityPost | null;
+  } | null>(null);
+  const [activeChefUid, setActiveChefUid] = useState<string | null>(null);
+  const [playingCommunityPost, setPlayingCommunityPost] = useState<CommunityPost | null>(null);
 
   // Unified search / URL analyzer state
   const [youtubeUrl, setYoutubeUrl] = useState<string>('');
@@ -139,11 +157,19 @@ export function App() {
     }
   }, []);
 
-  // Support PWA manifest shortcut (?tab=cookbook) and Android Share Target (?shared_url / ?shared_text)
+  // Support PWA manifest shortcut (?tab=cookbook / ?tab=community), /c/:postId deep link, and Android Share Target
   useEffect(() => {
+    const communityMatch = window.location.pathname.match(/^\/c\/([a-zA-Z0-9_-]{3,80})$/);
+    if (communityMatch) {
+      setActiveTab('community');
+      setActivePostModal({ postId: communityMatch[1] });
+    }
+
     const params = new URLSearchParams(window.location.search);
     if (params.get('tab') === 'cookbook') {
       setActiveTab('cookbook');
+    } else if (params.get('tab') === 'community') {
+      setActiveTab('community');
     }
 
     const sharedRaw = [
@@ -462,16 +488,28 @@ export function App() {
   }, [publicRecipes, categoryFilter]);
 
   const openRecipe = (recipe: Recipe, usage: AnalyzeUsage | null = null) => {
+    setPlayingCommunityPost(null);
     setSelectedRecipe(recipe);
     setLastUsage(usage);
     window.history.pushState({}, '', `/r/${recipe.videoId}`);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const openCommunityCookingMode = (post: CommunityPost) => {
+    setActivePostModal(null);
+    setPlayingCommunityPost(post);
+    setSelectedRecipe(communityPostToRecipe(post));
+    setLastUsage(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const closeRecipe = () => {
     setSelectedRecipe(null);
+    setPlayingCommunityPost(null);
     setLastUsage(null);
-    window.history.pushState({}, '', '/');
+    if (window.location.pathname.startsWith('/r/')) {
+      window.history.pushState({}, '', '/');
+    }
   };
 
   const handleSignIn = async (): Promise<User | null> => {
@@ -779,6 +817,17 @@ export function App() {
             </button>
             <button
               type="button"
+              className={`nav-tab ${!selectedRecipe && activeTab === 'community' ? 'is-active' : ''}`}
+              onClick={() => {
+                closeRecipe();
+                setActiveTab('community');
+              }}
+            >
+              <MessageSquareText size={15} />
+              레시피 게시판
+            </button>
+            <button
+              type="button"
               className={`nav-tab ${!selectedRecipe && activeTab === 'cookbook' ? 'is-active' : ''}`}
               onClick={() => {
                 closeRecipe();
@@ -823,16 +872,23 @@ export function App() {
             {authReady &&
               (user ? (
                 <div className="user-pill">
-                  {user.photoURL ? (
-                    <img src={user.photoURL} alt="" className="user-avatar" />
-                  ) : (
-                    <span className="user-avatar-fallback">
-                      {(user.displayName || user.email || 'U').slice(0, 1)}
+                  <button
+                    type="button"
+                    className="user-profile-trigger"
+                    onClick={() => setActiveChefUid(user.uid)}
+                    title="내 셰프 프로필 보기"
+                  >
+                    {user.photoURL ? (
+                      <img src={user.photoURL} alt="" className="user-avatar" />
+                    ) : (
+                      <span className="user-avatar-fallback">
+                        {(user.displayName || user.email || 'U').slice(0, 1)}
+                      </span>
+                    )}
+                    <span className="user-name hide-mobile">
+                      {user.displayName || user.email?.split('@')[0]}
                     </span>
-                  )}
-                  <span className="user-name hide-mobile">
-                    {user.displayName || user.email?.split('@')[0]}
-                  </span>
+                  </button>
                   <button
                     type="button"
                     className="icon-btn-subtle"
@@ -889,10 +945,35 @@ export function App() {
           onBack={closeRecipe}
           onSaveCookbook={handleSaveCookbook}
           onDeleteSaved={handleDeleteSaved}
+          onOpenCommunityPost={
+            playingCommunityPost
+              ? () => {
+                  const target = playingCommunityPost;
+                  closeRecipe();
+                  setActiveTab('community');
+                  setActivePostModal({ postId: target.id, initialPost: target });
+                }
+              : undefined
+          }
         />
       ) : (
         <main className="main-content">
-          {activeTab === 'discover' ? (
+          {activeTab === 'community' ? (
+            <CommunityBoard
+              user={user}
+              refreshNonce={communityRefreshNonce}
+              onRequestSignIn={handleSignIn}
+              onOpenComposer={() => {
+                setEditingPost(null);
+                setComposerOpen(true);
+              }}
+              onOpenPostDetail={(post) => {
+                setActivePostModal({ postId: post.id, initialPost: post });
+              }}
+              onPlayCookingMode={openCommunityCookingMode}
+              onOpenChefProfile={(uid) => setActiveChefUid(uid)}
+            />
+          ) : activeTab === 'discover' ? (
             <>
               {/* Hero Unified Search & URL Analyzer */}
               <section className="hero-section">
@@ -1320,30 +1401,41 @@ export function App() {
         <nav className="mobile-bottom-nav" aria-label="모바일 하단 탐색">
           <button
             type="button"
-            className={`mobile-tab-btn ${activeTab === 'discover' ? 'is-active' : ''}`}
+            className={`mobile-tab-btn ${activeTab === 'discover' && !creditShopOpen ? 'is-active' : ''}`}
             onClick={() => {
               setActiveTab('discover');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
           >
-            <Utensils size={20} />
-            <span>레시피 홈</span>
+            <Utensils size={19} />
+            <span>홈</span>
           </button>
           <button
             type="button"
-            className={`mobile-tab-btn ${activeTab === 'cookbook' ? 'is-active' : ''}`}
+            className={`mobile-tab-btn ${activeTab === 'community' && !creditShopOpen ? 'is-active' : ''}`}
+            onClick={() => {
+              setActiveTab('community');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          >
+            <MessageSquareText size={19} />
+            <span>게시판</span>
+          </button>
+          <button
+            type="button"
+            className={`mobile-tab-btn ${activeTab === 'cookbook' && !creditShopOpen ? 'is-active' : ''}`}
             onClick={() => {
               setActiveTab('cookbook');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
           >
             <span className="mobile-tab-icon-wrap">
-              <BookMarked size={20} />
+              <BookMarked size={19} />
               {savedRecipes.length > 0 && (
                 <span className="mobile-tab-badge">{savedRecipes.length}</span>
               )}
             </span>
-            <span>내 요리책</span>
+            <span>요리책</span>
           </button>
           <button
             type="button"
@@ -1351,15 +1443,63 @@ export function App() {
             onClick={() => setCreditShopOpen(true)}
           >
             <span className="mobile-tab-icon-wrap">
-              <Coins size={20} />
+              <Coins size={19} />
               {user && wallet && wallet.credits > 0 && (
                 <span className="mobile-tab-badge">{wallet.credits}</span>
               )}
             </span>
-            <span>크레딧 충전</span>
+            <span>크레딧</span>
           </button>
         </nav>
       )}
+
+      <CommunityComposerModal
+        isOpen={composerOpen}
+        user={user}
+        editingPost={editingPost}
+        onClose={() => {
+          setComposerOpen(false);
+          setEditingPost(null);
+        }}
+        onSaved={(savedPost) => {
+          setCommunityRefreshNonce((n) => n + 1);
+          setActiveTab('community');
+          setActivePostModal({ postId: savedPost.id, initialPost: savedPost });
+        }}
+      />
+
+      <CommunityPostModal
+        postId={activePostModal?.postId || null}
+        initialPost={activePostModal?.initialPost || null}
+        user={user}
+        onRequestSignIn={handleSignIn}
+        onClose={() => {
+          setActivePostModal(null);
+          if (window.location.pathname.startsWith('/c/')) {
+            window.history.replaceState({}, '', '/');
+          }
+        }}
+        onPlayCookingMode={openCommunityCookingMode}
+        onOpenChefProfile={(uid) => setActiveChefUid(uid)}
+        onEditPost={(post) => {
+          setActivePostModal(null);
+          setEditingPost(post);
+          setComposerOpen(true);
+        }}
+        onMutated={() => setCommunityRefreshNonce((n) => n + 1)}
+      />
+
+      <ChefProfileModal
+        uid={activeChefUid}
+        user={user}
+        onRequestSignIn={handleSignIn}
+        onClose={() => setActiveChefUid(null)}
+        onSelectPost={(post) => {
+          setActiveTab('community');
+          setActivePostModal({ postId: post.id, initialPost: post });
+        }}
+        onFollowChanged={() => setCommunityRefreshNonce((n) => n + 1)}
+      />
 
       <CreditShopModal
         isOpen={creditShopOpen}
@@ -1464,7 +1604,14 @@ export function App() {
       />
 
       <PwaInstallPrompt
-        hidden={Boolean(selectedRecipe) || creditShopOpen || Boolean(paymentResult)}
+        hidden={
+          Boolean(selectedRecipe) ||
+          creditShopOpen ||
+          Boolean(paymentResult) ||
+          composerOpen ||
+          Boolean(activePostModal) ||
+          Boolean(activeChefUid)
+        }
       />
 
       <PixelCookingLoader

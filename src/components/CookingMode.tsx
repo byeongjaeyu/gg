@@ -13,6 +13,7 @@ import {
   Flame,
   LayoutList,
   Maximize2,
+  MessageCircle,
   Minus,
   Pause,
   Play,
@@ -53,6 +54,7 @@ interface CookingModeProps {
     cookCount: number;
   }) => Promise<boolean>;
   onDeleteSaved: (videoId: string) => Promise<void>;
+  onOpenCommunityPost?: () => void;
 }
 
 const QUICK_SERVINGS = [1, 2, 3, 4];
@@ -66,6 +68,7 @@ export function CookingMode({
   onBack,
   onSaveCookbook,
   onDeleteSaved,
+  onOpenCommunityPost,
 }: CookingModeProps) {
   const [viewMode, setViewMode] = useState<'fullscreen' | 'overview'>('fullscreen');
   // slideIndex: 0 = 재료 준비, 1..steps.length = 조리 단계, steps.length + 1 = 요리 완료 & 메모
@@ -503,6 +506,8 @@ export function CookingMode({
     }
   };
 
+  const hasVideo = Boolean(recipe.youtubeUrl && /^[a-zA-Z0-9_-]{11}$/.test(recipe.videoId));
+  const isCommunityPost = recipe.sourceType === 'community';
   const isServingsScaled = Math.abs(servings - (recipe.baseServings || 1)) >= 0.001;
 
   const formatIngredientQty = (ing: { amount: number | null; unit: string }) => {
@@ -568,15 +573,17 @@ export function CookingMode({
                 <span className="hide-mobile">{wakeLockActive ? '화면 유지 중' : '화면 유지'}</span>
               </button>
             )}
-            <button
-              type="button"
-              className={`fs-pill-btn ${showVideo ? 'is-active' : ''}`}
-              onClick={() => setShowVideo((v) => !v)}
-              title="원본 유튜브 영상 열기/닫기"
-            >
-              {showVideo ? <VideoOff size={15} /> : <Video size={15} />}
-              <span className="hide-mobile">{showVideo ? '영상 닫기' : '영상 보기'}</span>
-            </button>
+            {hasVideo && (
+              <button
+                type="button"
+                className={`fs-pill-btn ${showVideo ? 'is-active' : ''}`}
+                onClick={() => setShowVideo((v) => !v)}
+                title="원본 유튜브 영상 열기/닫기"
+              >
+                {showVideo ? <VideoOff size={15} /> : <Video size={15} />}
+                <span className="hide-mobile">{showVideo ? '영상 닫기' : '영상 보기'}</span>
+              </button>
+            )}
             <button
               type="button"
               className="fs-pill-btn"
@@ -586,17 +593,28 @@ export function CookingMode({
               <LayoutList size={15} />
               <span className="hide-mobile">전체 보기</span>
             </button>
-            <button
-              type="button"
-              className={`fs-pill-btn ${savedEntry ? 'is-saved' : 'is-accent'}`}
-              onClick={handleSaveNow}
-              disabled={isSaving}
-            >
-              {savedEntry ? <BookmarkCheck size={15} /> : <Bookmark size={15} />}
-              <span className="hide-mobile">
-                {isSaving ? '저장 중' : savedEntry ? '저장됨' : '저장'}
-              </span>
-            </button>
+            {isCommunityPost && onOpenCommunityPost ? (
+              <button
+                type="button"
+                className="fs-pill-btn is-accent"
+                onClick={onOpenCommunityPost}
+              >
+                <MessageCircle size={15} />
+                <span className="hide-mobile">댓글·추천</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={`fs-pill-btn ${savedEntry ? 'is-saved' : 'is-accent'}`}
+                onClick={handleSaveNow}
+                disabled={isSaving}
+              >
+                {savedEntry ? <BookmarkCheck size={15} /> : <Bookmark size={15} />}
+                <span className="hide-mobile">
+                  {isSaving ? '저장 중' : savedEntry ? '저장됨' : '저장'}
+                </span>
+              </button>
+            )}
           </div>
         </header>
 

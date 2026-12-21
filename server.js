@@ -1417,6 +1417,983 @@ app.post('/api/analyze', async (req, res) => {
   }
 });
 
+// ============================================================================
+// COMMUNITY RECIPE BOARD, COMMENTS, LIKES & CHEF FOLLOW SYSTEM
+// ============================================================================
+const COMMUNITY_CATEGORIES = ['한식', '양식', '중식', '일식', '분식', '다이어트', '디저트', '기타'];
+
+const SEED_CHEF_PROFILES = [
+  {
+    uid: 'chef_heesoo_official',
+    displayName: '희수 셰프',
+    photoURL: '/pixel-art/heesu/win_0.png',
+    bio: '잡담 없이 딱 떨어지는 집밥 원터치 레시피를 공유합니다. 팔로우하고 새 레시피 받아보세요!',
+    followerCount: 12,
+    followingCount: 1,
+    postCount: 1,
+    createdAt: '2026-12-10T00:00:00.000Z',
+    updatedAt: '2026-12-10T00:00:00.000Z',
+  },
+  {
+    uid: 'chef_solo_kitchen',
+    displayName: '자취요리 연구소',
+    photoURL: '',
+    bio: '전자레인지·원팬 10분 컷 자취 레시피 전문 🍳 설거지 최소화가 목표입니다.',
+    followerCount: 8,
+    followingCount: 1,
+    postCount: 1,
+    createdAt: '2026-12-12T00:00:00.000Z',
+    updatedAt: '2026-12-12T00:00:00.000Z',
+  },
+];
+
+const SEED_COMMUNITY_POSTS = [
+  {
+    id: 'seed_heesoo_butter_soy_egg',
+    authorId: 'chef_heesoo_official',
+    authorName: '희수 셰프',
+    authorPhotoURL: '/pixel-art/heesu/win_0.png',
+    title: '5분 컷 바삭 노른자 버터간장 계란밥',
+    summary: '버터를 약불에 태우듯 녹여 고소한 풍미를 끌어올리고 반숙 계란과 쯔유를 얹는 실패 없는 한 그릇.',
+    category: '한식',
+    difficulty: '쉬움',
+    baseServings: 1,
+    prepMinutes: 5,
+    coverImage: '',
+    youtubeUrl: '',
+    ingredients: [
+      { name: '따뜻한 밥', amount: 1, unit: '공기', note: '210g 기준', essential: true, coupangQuery: '햇반 즉석밥' },
+      { name: '계란', amount: 2, unit: '개', note: '신선한 특란 추천', essential: true, coupangQuery: '신선 특란' },
+      { name: '무염 버터', amount: 15, unit: 'g', note: '약 1큰술', essential: true, coupangQuery: '이즈니 무염버터' },
+      { name: '진간장 또는 쯔유', amount: 1.5, unit: '큰술', note: '간장 사용 시 설탕 약간 추가', essential: true, coupangQuery: '쯔유' },
+      { name: '쪽파 또는 대파', amount: 1, unit: '큰술', note: '송송 썰기', essential: false, coupangQuery: '쪽파' },
+      { name: '조미김', amount: 1, unit: '봉', note: '부숴서 토핑', essential: false, coupangQuery: '도시락 김' },
+    ],
+    steps: [
+      { order: 1, title: '버터 브라운 향 내기', instruction: '작은 팬에 무염 버터 15g을 올리고 약불에서 40초간 보글보글 녹여 고소한 헤이즐넛 향이 나게 합니다.', timerSeconds: 40, timestampSeconds: null, tip: '센 불에 올리면 바로 타버리니 약불을 유지하세요.' },
+      { order: 2, title: '테두리 바삭 반숙 프라이', instruction: '계란 2개를 깨 넣고 뚜껑 없이 중약불에서 2분간 익혀 흰자 테두리만 바삭하게 만듭니다.', timerSeconds: 120, timestampSeconds: null, tip: '노른자는 터뜨리지 않고 살려야 밥과 비빌 때 녹진해요.' },
+      { order: 3, title: '밥 위에 얹고 간장·김 마무리', instruction: '따뜻한 밥 위에 계란과 팬에 남은 버터를 붓고 간장 1.5큰술, 송송 썬 파, 부순 김을 올려 완성합니다.', timerSeconds: null, timestampSeconds: null, tip: '참기름 0.5작은술과 통깨를 더하면 풍미가 2배 올라갑니다.' },
+    ],
+    likeCount: 14,
+    commentCount: 1,
+    createdAt: '2026-12-15T09:00:00.000Z',
+    updatedAt: '2026-12-15T09:00:00.000Z',
+  },
+  {
+    id: 'seed_solo_onepan_cream_udon',
+    authorId: 'chef_solo_kitchen',
+    authorName: '자취요리 연구소',
+    authorPhotoURL: '',
+    title: '설거지 1개! 원팬 명란 크림 우동',
+    summary: '우유와 치즈만으로 꾸덕한 크림 소스를 만들고 우동면을 바로 끓여내는 10분 원팬 레시피.',
+    category: '일식',
+    difficulty: '쉬움',
+    baseServings: 1,
+    prepMinutes: 10,
+    coverImage: '',
+    youtubeUrl: '',
+    ingredients: [
+      { name: '냉동 우동면', amount: 1, unit: '개', note: '사누끼 면 추천', essential: true, coupangQuery: '냉동 사누끼 우동면' },
+      { name: '우유', amount: 250, unit: 'ml', note: '생크림 50ml 섞으면 더 꾸덕함', essential: true, coupangQuery: '우유' },
+      { name: '저염 명란젓', amount: 1, unit: '큰술', note: '껍질 제거 후 알만 사용', essential: true, coupangQuery: '저염 백명란' },
+      { name: '슬라이스 체다치즈', amount: 1, unit: '장', note: '', essential: true, coupangQuery: '체다 슬라이스 치즈' },
+      { name: '다진 마늘', amount: 0.5, unit: '큰술', note: '', essential: true, coupangQuery: '다진마늘' },
+      { name: '버터 또는 올리브유', amount: 1, unit: '큰술', note: '', essential: true, coupangQuery: '올리브유' },
+    ],
+    steps: [
+      { order: 1, title: '마늘향 기름 뽑기', instruction: '팬에 버터 1큰술과 다진 마늘 0.5큰술을 넣고 약불에서 1분간 향이 올라올 때까지 볶습니다.', timerSeconds: 60, timestampSeconds: null, tip: '마늘이 갈색으로 변하기 전에 바로 우유를 부어야 쓴맛이 안 납니다.' },
+      { order: 2, title: '우유·치즈에 우동면 바로 끓이기', instruction: '우유 250ml와 체다치즈 1장, 냉동 우동면을 넣고 중불에서 4분간 저어가며 면을 풀고 졸입니다.', timerSeconds: 240, timestampSeconds: null, tip: '면을 따로 삶을 필요 없이 우유에 바로 넣으면 전분이 소스를 꾸덕하게 잡아줍니다.' },
+      { order: 3, title: '불 끄고 명란 비비기', instruction: '소스가 걸쭉해지면 불을 끄고 명란 1큰술을 넣어 잔열로 30초간 가볍게 섞어 접시에 담습니다.', timerSeconds: 30, timestampSeconds: null, tip: '명란은 센 불에 끓이면 퍽퍽해지니 꼭 불을 끈 뒤 섞으세요!' },
+    ],
+    likeCount: 9,
+    commentCount: 0,
+    createdAt: '2026-12-16T11:30:00.000Z',
+    updatedAt: '2026-12-16T11:30:00.000Z',
+  },
+];
+
+const SEED_COMMUNITY_COMMENTS = [
+  {
+    id: 'seed_comment_1',
+    postId: 'seed_heesoo_butter_soy_egg',
+    authorId: 'chef_solo_kitchen',
+    authorName: '자취요리 연구소',
+    authorPhotoURL: '',
+    content: '버터 40초 타이머 딱 맞추니까 진짜 고소하고 안 탔어요! 2인분으로 늘려서 계란 4개로 먹었는데 최고 👍',
+    likeCount: 3,
+    createdAt: '2026-12-16T12:00:00.000Z',
+  },
+];
+
+let communitySeedPromise = null;
+async function ensureCommunitySeeded() {
+  if (!communitySeedPromise) {
+    communitySeedPromise = (async () => {
+      try {
+        const snap = await db.collection('communityPosts').limit(1).get();
+        if (!snap.empty) return;
+        const batch = db.batch();
+        for (const p of SEED_CHEF_PROFILES) {
+          batch.set(db.collection('userProfiles').doc(p.uid), p, { merge: true });
+        }
+        for (const post of SEED_COMMUNITY_POSTS) {
+          batch.set(db.collection('communityPosts').doc(post.id), post);
+        }
+        for (const c of SEED_COMMUNITY_COMMENTS) {
+          batch.set(db.collection('communityComments').doc(c.id), c);
+        }
+        await batch.commit();
+      } catch (err) {
+        console.error('Community seed failed:', err?.message || err);
+        communitySeedPromise = null;
+      }
+    })();
+  }
+  return communitySeedPromise;
+}
+
+async function getOptionalFirebaseUser(req) {
+  const authHeader =
+    typeof req.headers.authorization === 'string' ? req.headers.authorization.trim() : '';
+  if (!authHeader.startsWith('Bearer ')) return null;
+  try {
+    const idToken = authHeader.slice('Bearer '.length).trim();
+    return await adminAuth.verifyIdToken(idToken);
+  } catch {
+    return null;
+  }
+}
+
+async function ensureUserProfile(decodedToken) {
+  const uid = decodedToken.uid;
+  const ref = db.collection('userProfiles').doc(uid);
+  const snap = await ref.get();
+  const fallbackName =
+    (typeof decodedToken.name === 'string' && decodedToken.name.trim()) ||
+    (typeof decodedToken.email === 'string' ? decodedToken.email.split('@')[0] : '') ||
+    '쿡컷 셰프';
+  const fallbackPhoto = typeof decodedToken.picture === 'string' ? decodedToken.picture : '';
+  const nowIso = new Date().toISOString();
+
+  if (!snap.exists) {
+    const profile = {
+      uid,
+      displayName: fallbackName.slice(0, 30),
+      photoURL: fallbackPhoto.slice(0, 400),
+      bio: '',
+      followerCount: 0,
+      followingCount: 0,
+      postCount: 0,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    await ref.set(profile);
+    return profile;
+  }
+  const existing = snap.data() || {};
+  return {
+    uid,
+    displayName: existing.displayName || fallbackName.slice(0, 30),
+    photoURL: existing.photoURL ?? fallbackPhoto.slice(0, 400),
+    bio: existing.bio || '',
+    followerCount: Number(existing.followerCount || 0),
+    followingCount: Number(existing.followingCount || 0),
+    postCount: Number(existing.postCount || 0),
+    createdAt: existing.createdAt || nowIso,
+    updatedAt: existing.updatedAt || nowIso,
+  };
+}
+
+function sanitizeCoverImage(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (/^https:\/\/[^\s]{5,400}$/.test(trimmed)) return trimmed;
+  if (
+    /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed) &&
+    trimmed.length <= 460000
+  ) {
+    return trimmed;
+  }
+  return '';
+}
+
+function validateCommunityPostPayload(body) {
+  const title = clampString(body?.title, 100, '');
+  if (title.length < 2) {
+    return { ok: false, message: '요리 제목을 2자 이상 입력해 주세요.' };
+  }
+  const summary = clampString(body?.summary, 260, '');
+  const category = COMMUNITY_CATEGORIES.includes(body?.category) ? body.category : '한식';
+  const validDifficulties = ['쉬움', '보통', '도전'];
+  const difficulty = validDifficulties.includes(body?.difficulty) ? body.difficulty : '쉬움';
+
+  const baseServingsNum = Number(body?.baseServings);
+  const baseServings =
+    Number.isFinite(baseServingsNum) && baseServingsNum >= 0.5 && baseServingsNum <= 20
+      ? Math.round(baseServingsNum * 2) / 2
+      : 2;
+
+  const prepMinutesNum = Number(body?.prepMinutes);
+  const prepMinutes =
+    Number.isFinite(prepMinutesNum) && prepMinutesNum >= 1 && prepMinutesNum <= 480
+      ? Math.round(prepMinutesNum)
+      : 15;
+
+  const rawYt = typeof body?.youtubeUrl === 'string' ? body.youtubeUrl.trim() : '';
+  let youtubeUrl = '';
+  if (rawYt) {
+    const vid = extractYouTubeVideoId(rawYt);
+    if (!vid) {
+      return { ok: false, message: '참고 유튜브 링크 형식이 올바르지 않습니다. (비워두셔도 됩니다)' };
+    }
+    youtubeUrl = `https://www.youtube.com/watch?v=${vid}`;
+  }
+
+  const coverImage = sanitizeCoverImage(body?.coverImage);
+
+  const ingredients = Array.isArray(body?.ingredients)
+    ? body.ingredients
+        .slice(0, 40)
+        .map((item) => {
+          const name = clampString(item?.name, 60, '');
+          const parsedAmount =
+            item?.amount === null || item?.amount === '' || item?.amount === undefined
+              ? null
+              : Number(item.amount);
+          return {
+            name,
+            amount: Number.isFinite(parsedAmount) && parsedAmount > 0 ? parsedAmount : null,
+            unit: clampString(item?.unit, 20, ''),
+            note: clampString(item?.note, 80, ''),
+            essential: item?.essential !== false,
+            coupangQuery: clampString(item?.coupangQuery || name, 60, ''),
+          };
+        })
+        .filter((i) => i.name.length > 0)
+    : [];
+
+  if (ingredients.length === 0) {
+    return { ok: false, message: '최소 1개 이상의 재료를 입력해 주세요.' };
+  }
+
+  const steps = Array.isArray(body?.steps)
+    ? body.steps
+        .slice(0, 30)
+        .map((step, idx) => {
+          const timerSec = Number(step?.timerSeconds);
+          const tsSec = Number(step?.timestampSeconds);
+          return {
+            order: idx + 1,
+            title: clampString(step?.title, 60, `${idx + 1}단계`),
+            instruction: clampString(step?.instruction, 320, ''),
+            timerSeconds:
+              Number.isFinite(timerSec) && timerSec > 0
+                ? Math.min(Math.round(timerSec), 14400)
+                : null,
+            timestampSeconds:
+              Number.isFinite(tsSec) && tsSec >= 0 ? Math.min(Math.round(tsSec), 36000) : null,
+            tip: clampString(step?.tip, 180, ''),
+          };
+        })
+        .filter((s) => s.instruction.length > 0)
+    : [];
+
+  if (steps.length === 0) {
+    return { ok: false, message: '최소 1개 이상의 조리 단계를 입력해 주세요.' };
+  }
+
+  return {
+    ok: true,
+    data: {
+      title,
+      summary: summary || `${title} 실전 원터치 레시피입니다.`,
+      category,
+      difficulty,
+      baseServings,
+      prepMinutes,
+      coverImage,
+      youtubeUrl,
+      ingredients,
+      steps,
+    },
+  };
+}
+
+// List community recipe posts
+app.get('/api/community/posts', async (req, res) => {
+  const sort = req.query.sort === 'popular' ? 'popular' : 'latest';
+  const feed = ['all', 'following', 'mine'].includes(String(req.query.feed))
+    ? String(req.query.feed)
+    : 'all';
+  const category = typeof req.query.category === 'string' ? req.query.category.trim() : '';
+  const authorIdFilter = typeof req.query.authorId === 'string' ? req.query.authorId.trim() : '';
+
+  const viewer = await getOptionalFirebaseUser(req);
+  const viewerUid = viewer?.uid || null;
+
+  try {
+    await ensureCommunitySeeded();
+
+    let followingSet = new Set();
+    if (viewerUid) {
+      const fSnap = await db
+        .collection('userFollows')
+        .where('followerUid', '==', viewerUid)
+        .limit(200)
+        .get();
+      followingSet = new Set(fSnap.docs.map((d) => String(d.data()?.targetUid || '')));
+    }
+
+    if (feed === 'following' && !viewerUid) {
+      return res.json({ posts: [], requiresAuth: true });
+    }
+    if (feed === 'mine' && !viewerUid) {
+      return res.json({ posts: [], requiresAuth: true });
+    }
+
+    const snap = await db.collection('communityPosts').limit(100).get();
+    let posts = snap.docs.map((d) => d.data()).filter(Boolean);
+
+    if (category && category !== '전체') {
+      posts = posts.filter((p) => p.category === category);
+    }
+    if (authorIdFilter) {
+      posts = posts.filter((p) => p.authorId === authorIdFilter);
+    }
+    if (feed === 'following') {
+      posts = posts.filter((p) => followingSet.has(p.authorId));
+    } else if (feed === 'mine' && viewerUid) {
+      posts = posts.filter((p) => p.authorId === viewerUid);
+    }
+
+    if (sort === 'popular') {
+      posts.sort(
+        (a, b) =>
+          Number(b.likeCount || 0) - Number(a.likeCount || 0) ||
+          String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+      );
+    } else {
+      posts.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+    }
+
+    posts = posts.slice(0, 40);
+
+    let likedSet = new Set();
+    if (viewerUid && posts.length > 0) {
+      const likeRefs = posts.map((p) => db.collection('communityLikes').doc(`${p.id}_${viewerUid}`));
+      const likeSnaps = await db.getAll(...likeRefs);
+      likedSet = new Set(
+        likeSnaps.filter((s) => s.exists).map((s) => String(s.data()?.postId || ''))
+      );
+    }
+
+    const enriched = posts.map((p) => ({
+      ...p,
+      likeCount: Number(p.likeCount || 0),
+      commentCount: Number(p.commentCount || 0),
+      viewerLiked: likedSet.has(p.id),
+      viewerFollowingAuthor: followingSet.has(p.authorId),
+    }));
+
+    res.json({ posts: enriched });
+  } catch (err) {
+    console.error('GET /api/community/posts error (falling back to seed):', err?.message || err);
+    let fallback = SEED_COMMUNITY_POSTS.map((p) => ({
+      ...p,
+      viewerLiked: false,
+      viewerFollowingAuthor: false,
+    }));
+    if (category && category !== '전체') {
+      fallback = fallback.filter((p) => p.category === category);
+    }
+    if (feed === 'following' || feed === 'mine') {
+      fallback = [];
+    }
+    res.json({ posts: fallback });
+  }
+});
+
+// Get single community post + comments + author profile
+app.get('/api/community/posts/:postId', async (req, res) => {
+  const postId = String(req.params.postId || '').trim();
+  if (!postId || postId.length > 80) {
+    return res.status(400).json({ message: '잘못된 게시글 ID입니다.' });
+  }
+
+  const viewer = await getOptionalFirebaseUser(req);
+  const viewerUid = viewer?.uid || null;
+
+  try {
+    await ensureCommunitySeeded();
+    const postSnap = await db.collection('communityPosts').doc(postId).get();
+    if (!postSnap.exists) {
+      return res.status(404).json({ message: '레시피 글을 찾을 수 없습니다.' });
+    }
+    const post = postSnap.data();
+
+    const [commentsSnap, authorSnap, likeSnap, followSnap] = await Promise.all([
+      db.collection('communityComments').where('postId', '==', postId).limit(100).get(),
+      db.collection('userProfiles').doc(post.authorId).get(),
+      viewerUid
+        ? db.collection('communityLikes').doc(`${postId}_${viewerUid}`).get()
+        : Promise.resolve({ exists: false }),
+      viewerUid && viewerUid !== post.authorId
+        ? db.collection('userFollows').doc(`${viewerUid}_${post.authorId}`).get()
+        : Promise.resolve({ exists: false }),
+    ]);
+
+    let comments = commentsSnap.docs
+      .map((d) => d.data())
+      .filter(Boolean)
+      .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+
+    let commentLikedSet = new Set();
+    if (viewerUid && comments.length > 0) {
+      const cLikeRefs = comments.map((c) =>
+        db.collection('commentLikes').doc(`${c.id}_${viewerUid}`)
+      );
+      const cLikeSnaps = await db.getAll(...cLikeRefs);
+      commentLikedSet = new Set(
+        cLikeSnaps.filter((s) => s.exists).map((s) => String(s.data()?.commentId || ''))
+      );
+    }
+
+    comments = comments.map((c) => ({
+      ...c,
+      likeCount: Number(c.likeCount || 0),
+      viewerLiked: commentLikedSet.has(c.id),
+    }));
+
+    const authorProfile = authorSnap.exists
+      ? authorSnap.data()
+      : {
+          uid: post.authorId,
+          displayName: post.authorName,
+          photoURL: post.authorPhotoURL || '',
+          bio: '',
+          followerCount: 0,
+          followingCount: 0,
+          postCount: 1,
+          createdAt: post.createdAt,
+          updatedAt: post.updatedAt,
+        };
+
+    res.json({
+      post: {
+        ...post,
+        likeCount: Number(post.likeCount || 0),
+        commentCount: Number(post.commentCount || 0),
+        viewerLiked: Boolean(likeSnap.exists),
+        viewerFollowingAuthor: Boolean(followSnap.exists),
+      },
+      comments,
+      authorProfile,
+    });
+  } catch (err) {
+    const seedPost = SEED_COMMUNITY_POSTS.find((p) => p.id === postId);
+    if (seedPost) {
+      const authorProfile =
+        SEED_CHEF_PROFILES.find((u) => u.uid === seedPost.authorId) || SEED_CHEF_PROFILES[0];
+      const comments = SEED_COMMUNITY_COMMENTS.filter((c) => c.postId === postId).map((c) => ({
+        ...c,
+        viewerLiked: false,
+      }));
+      return res.json({
+        post: { ...seedPost, viewerLiked: false, viewerFollowingAuthor: false },
+        comments,
+        authorProfile,
+      });
+    }
+    console.error('GET /api/community/posts/:postId error:', err?.message || err);
+    res.status(500).json({ message: '게시글을 불러오지 못했습니다.' });
+  }
+});
+
+// Create new community recipe post
+app.post('/api/community/posts', async (req, res) => {
+  const authResult = await verifyFirebaseUser(req);
+  if (!authResult.ok) {
+    return res.status(authResult.status).json({ code: authResult.code, message: authResult.message });
+  }
+
+  const validated = validateCommunityPostPayload(req.body);
+  if (!validated.ok) {
+    return res.status(400).json({ message: validated.message });
+  }
+
+  try {
+    const profile = await ensureUserProfile(authResult.user);
+    const postId = `p_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const nowIso = new Date().toISOString();
+
+    const post = {
+      id: postId,
+      authorId: profile.uid,
+      authorName: profile.displayName,
+      authorPhotoURL: profile.photoURL,
+      ...validated.data,
+      likeCount: 0,
+      commentCount: 0,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    const postRef = db.collection('communityPosts').doc(postId);
+    const profileRef = db.collection('userProfiles').doc(profile.uid);
+    await db.runTransaction(async (tx) => {
+      const pSnap = await tx.get(profileRef);
+      const prevCount = Number(pSnap.data()?.postCount || 0);
+      tx.set(postRef, post);
+      tx.set(
+        profileRef,
+        { postCount: prevCount + 1, updatedAt: nowIso },
+        { merge: true }
+      );
+    });
+
+    res.status(201).json({
+      post: { ...post, viewerLiked: false, viewerFollowingAuthor: false },
+    });
+  } catch (err) {
+    console.error('POST /api/community/posts error:', err);
+    res.status(500).json({ message: '레시피 글을 등록하지 못했습니다. 잠시 후 다시 시도해 주세요.' });
+  }
+});
+
+// Edit own community recipe post
+app.put('/api/community/posts/:postId', async (req, res) => {
+  const authResult = await verifyFirebaseUser(req);
+  if (!authResult.ok) {
+    return res.status(authResult.status).json({ code: authResult.code, message: authResult.message });
+  }
+
+  const postId = String(req.params.postId || '').trim();
+  const validated = validateCommunityPostPayload(req.body);
+  if (!validated.ok) {
+    return res.status(400).json({ message: validated.message });
+  }
+
+  try {
+    const postRef = db.collection('communityPosts').doc(postId);
+    const snap = await postRef.get();
+    if (!snap.exists) {
+      return res.status(404).json({ message: '수정할 레시피 글을 찾을 수 없습니다.' });
+    }
+    const existing = snap.data();
+    if (existing.authorId !== authResult.user.uid) {
+      return res.status(403).json({ message: '본인이 작성한 글만 수정할 수 있습니다.' });
+    }
+
+    const nowIso = new Date().toISOString();
+    const updated = {
+      ...existing,
+      ...validated.data,
+      updatedAt: nowIso,
+    };
+    await postRef.set(updated);
+
+    res.json({ post: updated });
+  } catch (err) {
+    console.error('PUT /api/community/posts/:postId error:', err);
+    res.status(500).json({ message: '레시피 글을 수정하지 못했습니다.' });
+  }
+});
+
+// Delete own community recipe post
+app.delete('/api/community/posts/:postId', async (req, res) => {
+  const authResult = await verifyFirebaseUser(req);
+  if (!authResult.ok) {
+    return res.status(authResult.status).json({ code: authResult.code, message: authResult.message });
+  }
+
+  const postId = String(req.params.postId || '').trim();
+  try {
+    const postRef = db.collection('communityPosts').doc(postId);
+    const profileRef = db.collection('userProfiles').doc(authResult.user.uid);
+    const result = await db.runTransaction(async (tx) => {
+      const [postSnap, profSnap] = await Promise.all([tx.get(postRef), tx.get(profileRef)]);
+      if (!postSnap.exists) return { status: 404, message: '게시글을 찾을 수 없습니다.' };
+      if (postSnap.data()?.authorId !== authResult.user.uid) {
+        return { status: 403, message: '본인이 작성한 글만 삭제할 수 있습니다.' };
+      }
+      tx.delete(postRef);
+      if (profSnap.exists) {
+        tx.update(profileRef, {
+          postCount: Math.max(0, Number(profSnap.data()?.postCount || 0) - 1),
+          updatedAt: new Date().toISOString(),
+        });
+      }
+      return { status: 200 };
+    });
+
+    if (result.status !== 200) {
+      return res.status(result.status).json({ message: result.message });
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('DELETE /api/community/posts/:postId error:', err);
+    res.status(500).json({ message: '게시글을 삭제하지 못했습니다.' });
+  }
+});
+
+// Toggle like (추천) on a community post
+app.post('/api/community/posts/:postId/like', async (req, res) => {
+  const authResult = await verifyFirebaseUser(req);
+  if (!authResult.ok) {
+    return res.status(authResult.status).json({ code: authResult.code, message: authResult.message });
+  }
+
+  const postId = String(req.params.postId || '').trim();
+  const uid = authResult.user.uid;
+  const postRef = db.collection('communityPosts').doc(postId);
+  const likeRef = db.collection('communityLikes').doc(`${postId}_${uid}`);
+
+  try {
+    const outcome = await db.runTransaction(async (tx) => {
+      const [postSnap, likeSnap] = await Promise.all([tx.get(postRef), tx.get(likeRef)]);
+      if (!postSnap.exists) return { notFound: true };
+
+      const currentCount = Number(postSnap.data()?.likeCount || 0);
+      if (likeSnap.exists) {
+        const nextCount = Math.max(0, currentCount - 1);
+        tx.delete(likeRef);
+        tx.update(postRef, { likeCount: nextCount });
+        return { liked: false, likeCount: nextCount };
+      }
+      const nextCount = currentCount + 1;
+      tx.set(likeRef, { postId, uid, createdAt: new Date().toISOString() });
+      tx.update(postRef, { likeCount: nextCount });
+      return { liked: true, likeCount: nextCount };
+    });
+
+    if (outcome.notFound) {
+      return res.status(404).json({ message: '게시글을 찾을 수 없습니다.' });
+    }
+    res.json(outcome);
+  } catch (err) {
+    console.error('POST /api/community/posts/:postId/like error:', err);
+    res.status(500).json({ message: '추천 처리에 실패했습니다.' });
+  }
+});
+
+// Create comment on a community post
+app.post('/api/community/posts/:postId/comments', async (req, res) => {
+  const authResult = await verifyFirebaseUser(req);
+  if (!authResult.ok) {
+    return res.status(authResult.status).json({ code: authResult.code, message: authResult.message });
+  }
+
+  const postId = String(req.params.postId || '').trim();
+  const content = clampString(req.body?.content, 500, '');
+  if (!content) {
+    return res.status(400).json({ message: '댓글 내용을 입력해 주세요.' });
+  }
+
+  try {
+    const profile = await ensureUserProfile(authResult.user);
+    const commentId = `c_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const nowIso = new Date().toISOString();
+    const comment = {
+      id: commentId,
+      postId,
+      authorId: profile.uid,
+      authorName: profile.displayName,
+      authorPhotoURL: profile.photoURL,
+      content,
+      likeCount: 0,
+      createdAt: nowIso,
+    };
+
+    const postRef = db.collection('communityPosts').doc(postId);
+    const commentRef = db.collection('communityComments').doc(commentId);
+
+    const outcome = await db.runTransaction(async (tx) => {
+      const postSnap = await tx.get(postRef);
+      if (!postSnap.exists) return { notFound: true };
+      const nextCount = Number(postSnap.data()?.commentCount || 0) + 1;
+      tx.set(commentRef, comment);
+      tx.update(postRef, { commentCount: nextCount });
+      return { commentCount: nextCount };
+    });
+
+    if (outcome.notFound) {
+      return res.status(404).json({ message: '게시글을 찾을 수 없습니다.' });
+    }
+
+    res.status(201).json({
+      comment: { ...comment, viewerLiked: false },
+      commentCount: outcome.commentCount,
+    });
+  } catch (err) {
+    console.error('POST /api/community/posts/:postId/comments error:', err);
+    res.status(500).json({ message: '댓글을 등록하지 못했습니다.' });
+  }
+});
+
+// Delete comment (by comment author or post author)
+app.delete('/api/community/posts/:postId/comments/:commentId', async (req, res) => {
+  const authResult = await verifyFirebaseUser(req);
+  if (!authResult.ok) {
+    return res.status(authResult.status).json({ code: authResult.code, message: authResult.message });
+  }
+
+  const postId = String(req.params.postId || '').trim();
+  const commentId = String(req.params.commentId || '').trim();
+  const uid = authResult.user.uid;
+
+  try {
+    const postRef = db.collection('communityPosts').doc(postId);
+    const commentRef = db.collection('communityComments').doc(commentId);
+
+    const result = await db.runTransaction(async (tx) => {
+      const [postSnap, commentSnap] = await Promise.all([tx.get(postRef), tx.get(commentRef)]);
+      if (!commentSnap.exists) return { status: 404, message: '댓글을 찾을 수 없습니다.' };
+      const commentData = commentSnap.data();
+      if (commentData.postId !== postId) {
+        return { status: 404, message: '댓글을 찾을 수 없습니다.' };
+      }
+      const postAuthorId = postSnap.exists ? postSnap.data()?.authorId : '';
+      if (commentData.authorId !== uid && postAuthorId !== uid) {
+        return { status: 403, message: '본인이 작성한 댓글만 삭제할 수 있습니다.' };
+      }
+      tx.delete(commentRef);
+      let nextCount = 0;
+      if (postSnap.exists) {
+        nextCount = Math.max(0, Number(postSnap.data()?.commentCount || 0) - 1);
+        tx.update(postRef, { commentCount: nextCount });
+      }
+      return { status: 200, commentCount: nextCount };
+    });
+
+    if (result.status !== 200) {
+      return res.status(result.status).json({ message: result.message });
+    }
+    res.json({ ok: true, commentCount: result.commentCount });
+  } catch (err) {
+    console.error('DELETE comment error:', err);
+    res.status(500).json({ message: '댓글을 삭제하지 못했습니다.' });
+  }
+});
+
+// Toggle like (추천) on a comment
+app.post('/api/community/comments/:commentId/like', async (req, res) => {
+  const authResult = await verifyFirebaseUser(req);
+  if (!authResult.ok) {
+    return res.status(authResult.status).json({ code: authResult.code, message: authResult.message });
+  }
+
+  const commentId = String(req.params.commentId || '').trim();
+  const uid = authResult.user.uid;
+  const commentRef = db.collection('communityComments').doc(commentId);
+  const likeRef = db.collection('commentLikes').doc(`${commentId}_${uid}`);
+
+  try {
+    const outcome = await db.runTransaction(async (tx) => {
+      const [commentSnap, likeSnap] = await Promise.all([tx.get(commentRef), tx.get(likeRef)]);
+      if (!commentSnap.exists) return { notFound: true };
+      const currentCount = Number(commentSnap.data()?.likeCount || 0);
+      if (likeSnap.exists) {
+        const nextCount = Math.max(0, currentCount - 1);
+        tx.delete(likeRef);
+        tx.update(commentRef, { likeCount: nextCount });
+        return { liked: false, likeCount: nextCount };
+      }
+      const nextCount = currentCount + 1;
+      tx.set(likeRef, { commentId, uid, createdAt: new Date().toISOString() });
+      tx.update(commentRef, { likeCount: nextCount });
+      return { liked: true, likeCount: nextCount };
+    });
+
+    if (outcome.notFound) {
+      return res.status(404).json({ message: '댓글을 찾을 수 없습니다.' });
+    }
+    res.json(outcome);
+  } catch (err) {
+    console.error('POST comment like error:', err);
+    res.status(500).json({ message: '댓글 추천 처리에 실패했습니다.' });
+  }
+});
+
+// Get Chef Profile + authored posts + follow status
+app.get('/api/users/:uid/profile', async (req, res) => {
+  const targetUid = String(req.params.uid || '').trim();
+  if (!targetUid || targetUid.length > 128) {
+    return res.status(400).json({ message: '올바른 사용자 ID가 아닙니다.' });
+  }
+
+  const viewer = await getOptionalFirebaseUser(req);
+  const viewerUid = viewer?.uid || null;
+
+  try {
+    await ensureCommunitySeeded();
+    const [profileSnap, postsSnap, followSnap] = await Promise.all([
+      db.collection('userProfiles').doc(targetUid).get(),
+      db.collection('communityPosts').where('authorId', '==', targetUid).limit(30).get(),
+      viewerUid && viewerUid !== targetUid
+        ? db.collection('userFollows').doc(`${viewerUid}_${targetUid}`).get()
+        : Promise.resolve({ exists: false }),
+    ]);
+
+    const posts = postsSnap.docs
+      .map((d) => d.data())
+      .filter(Boolean)
+      .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+
+    let profile;
+    if (profileSnap.exists) {
+      profile = profileSnap.data();
+    } else if (viewerUid === targetUid && viewer) {
+      profile = await ensureUserProfile(viewer);
+    } else if (posts.length > 0) {
+      profile = {
+        uid: targetUid,
+        displayName: posts[0].authorName || '쿡컷 셰프',
+        photoURL: posts[0].authorPhotoURL || '',
+        bio: '',
+        followerCount: 0,
+        followingCount: 0,
+        postCount: posts.length,
+        createdAt: posts[0].createdAt,
+        updatedAt: posts[0].updatedAt,
+      };
+    } else {
+      return res.status(404).json({ message: '프로필을 찾을 수 없습니다.' });
+    }
+
+    res.json({
+      profile: {
+        ...profile,
+        followerCount: Number(profile.followerCount || 0),
+        followingCount: Number(profile.followingCount || 0),
+        postCount: Math.max(Number(profile.postCount || 0), posts.length),
+      },
+      posts,
+      viewerFollowing: Boolean(followSnap.exists),
+      isSelf: viewerUid === targetUid,
+    });
+  } catch (err) {
+    const seedProfile = SEED_CHEF_PROFILES.find((u) => u.uid === targetUid);
+    if (seedProfile) {
+      const posts = SEED_COMMUNITY_POSTS.filter((p) => p.authorId === targetUid);
+      return res.json({
+        profile: seedProfile,
+        posts,
+        viewerFollowing: false,
+        isSelf: false,
+      });
+    }
+    console.error('GET /api/users/:uid/profile error:', err?.message || err);
+    res.status(500).json({ message: '프로필을 불러오지 못했습니다.' });
+  }
+});
+
+// Update own Chef Profile (displayName & bio)
+app.patch('/api/users/me/profile', async (req, res) => {
+  const authResult = await verifyFirebaseUser(req);
+  if (!authResult.ok) {
+    return res.status(authResult.status).json({ code: authResult.code, message: authResult.message });
+  }
+
+  try {
+    const existing = await ensureUserProfile(authResult.user);
+    const nextName = clampString(req.body?.displayName, 30, existing.displayName);
+    const nextBio =
+      typeof req.body?.bio === 'string' ? req.body.bio.trim().slice(0, 140) : existing.bio;
+    const nowIso = new Date().toISOString();
+
+    const updated = {
+      ...existing,
+      displayName: nextName || existing.displayName,
+      bio: nextBio,
+      updatedAt: nowIso,
+    };
+    await db.collection('userProfiles').doc(existing.uid).set(updated, { merge: true });
+    res.json({ profile: updated });
+  } catch (err) {
+    console.error('PATCH /api/users/me/profile error:', err);
+    res.status(500).json({ message: '프로필을 수정하지 못했습니다.' });
+  }
+});
+
+// Toggle follow / unfollow another Chef
+app.post('/api/users/:uid/follow', async (req, res) => {
+  const authResult = await verifyFirebaseUser(req);
+  if (!authResult.ok) {
+    return res.status(authResult.status).json({ code: authResult.code, message: authResult.message });
+  }
+
+  const targetUid = String(req.params.uid || '').trim();
+  const followerUid = authResult.user.uid;
+  if (!targetUid || targetUid === followerUid) {
+    return res.status(400).json({ message: '자기 자신은 팔로우할 수 없습니다.' });
+  }
+
+  try {
+    await ensureUserProfile(authResult.user);
+    const followRef = db.collection('userFollows').doc(`${followerUid}_${targetUid}`);
+    const targetRef = db.collection('userProfiles').doc(targetUid);
+    const followerRef = db.collection('userProfiles').doc(followerUid);
+
+    const outcome = await db.runTransaction(async (tx) => {
+      const [followSnap, targetSnap, followerSnap] = await Promise.all([
+        tx.get(followRef),
+        tx.get(targetRef),
+        tx.get(followerRef),
+      ]);
+
+      const nowIso = new Date().toISOString();
+      const targetFollowers = Number(targetSnap.data()?.followerCount || 0);
+      const myFollowing = Number(followerSnap.data()?.followingCount || 0);
+
+      if (followSnap.exists) {
+        const nextTargetFollowers = Math.max(0, targetFollowers - 1);
+        const nextMyFollowing = Math.max(0, myFollowing - 1);
+        tx.delete(followRef);
+        tx.set(
+          targetRef,
+          { uid: targetUid, followerCount: nextTargetFollowers, updatedAt: nowIso },
+          { merge: true }
+        );
+        tx.set(
+          followerRef,
+          { uid: followerUid, followingCount: nextMyFollowing, updatedAt: nowIso },
+          { merge: true }
+        );
+        return {
+          following: false,
+          followerCount: nextTargetFollowers,
+          followingCount: nextMyFollowing,
+        };
+      }
+
+      const nextTargetFollowers = targetFollowers + 1;
+      const nextMyFollowing = myFollowing + 1;
+      tx.set(followRef, { followerUid, targetUid, createdAt: nowIso });
+      tx.set(
+        targetRef,
+        { uid: targetUid, followerCount: nextTargetFollowers, updatedAt: nowIso },
+        { merge: true }
+      );
+      tx.set(
+        followerRef,
+        { uid: followerUid, followingCount: nextMyFollowing, updatedAt: nowIso },
+        { merge: true }
+      );
+      return {
+        following: true,
+        followerCount: nextTargetFollowers,
+        followingCount: nextMyFollowing,
+      };
+    });
+
+    res.json(outcome);
+  } catch (err) {
+    console.error('POST /api/users/:uid/follow error:', err);
+    res.status(500).json({ message: '팔로우 처리에 실패했습니다.' });
+  }
+});
+
 const distDir = path.join(__dirname, 'dist');
 if (fs.existsSync(distDir)) {
   app.use((req, res, next) => {
