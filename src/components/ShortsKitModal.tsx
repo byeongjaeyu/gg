@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
 import {
   Check,
   Copy,
@@ -19,6 +20,7 @@ import type { Recipe } from '../types';
 interface ShortsKitModalProps {
   recipe: Recipe;
   shareUrl: string;
+  user: User | null;
   onClose: () => void;
 }
 
@@ -98,7 +100,7 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
-export function ShortsKitModal({ recipe, shareUrl, onClose }: ShortsKitModalProps) {
+export function ShortsKitModal({ recipe, shareUrl, user, onClose }: ShortsKitModalProps) {
   const [tab, setTab] = useState<KitTab>('flow');
   const [scriptFormat, setScriptFormat] = useState<ScriptFormat>('recipe_short');
   const [cardTemplate, setCardTemplate] = useState<CardTemplate>('cover');
@@ -163,12 +165,20 @@ export function ShortsKitModal({ recipe, shareUrl, onClose }: ShortsKitModalProp
 
   const handleGenerateAiFlowPrompts = async () => {
     if (flowLoading) return;
+    if (!user) {
+      setFlowError('관리자 로그인 후 이용할 수 있습니다.');
+      return;
+    }
     setFlowLoading(true);
     setFlowError(null);
     try {
+      const token = await user.getIdToken();
       const res = await fetch('/api/shorts/flow-prompts', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
         body: JSON.stringify({
           title: recipe.title,
           summary: recipe.summary,

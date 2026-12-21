@@ -864,6 +864,44 @@ export function App() {
     }
   };
 
+  const openShortsKitByPostId = async (postId: string) => {
+    try {
+      const res = await fetch(`/api/community/posts/${encodeURIComponent(postId)}`);
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.post) {
+        setShortsKitTarget({
+          recipe: communityPostToRecipe(data.post),
+          shareUrl: `https://cook.heesoo.online/c/${data.post.id}`,
+        });
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const openShortsKitByVideoId = async (videoId: string) => {
+    const local = publicRecipes.find((r) => r.videoId === videoId);
+    if (local) {
+      setShortsKitTarget({
+        recipe: local,
+        shareUrl: `https://cook.heesoo.online/r/${local.videoId}`,
+      });
+      return;
+    }
+    try {
+      const res = await fetch(`/api/recipes/${encodeURIComponent(videoId)}`);
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.recipe) {
+        setShortsKitTarget({
+          recipe: data.recipe,
+          shareUrl: `https://cook.heesoo.online/r/${data.recipe.videoId}`,
+        });
+      }
+    } catch {
+      // ignore
+    }
+  };
+
   if (isAdminRoute) {
     return (
       <>
@@ -883,6 +921,8 @@ export function App() {
             setIsShortsHubRoute(true);
             window.history.pushState({}, '', '/shorts');
           }}
+          onOpenShortsKitByPostId={(postId) => void openShortsKitByPostId(postId)}
+          onOpenShortsKitByVideoId={(videoId) => void openShortsKitByVideoId(videoId)}
         />
         <CommunityPostModal
           postId={activePostModal?.postId || null}
@@ -902,12 +942,16 @@ export function App() {
             setComposerOpen(true);
           }}
           onMutated={() => setCommunityRefreshNonce((n) => n + 1)}
-          onOpenShortsKit={(post) => {
-            setShortsKitTarget({
-              recipe: communityPostToRecipe(post),
-              shareUrl: `https://cook.heesoo.online/c/${post.id}`,
-            });
-          }}
+          onOpenShortsKit={
+            isAdmin
+              ? (post) => {
+                  setShortsKitTarget({
+                    recipe: communityPostToRecipe(post),
+                    shareUrl: `https://cook.heesoo.online/c/${post.id}`,
+                  });
+                }
+              : undefined
+          }
         />
         <ChefProfileModal
           uid={activeChefUid}
@@ -921,6 +965,7 @@ export function App() {
           <ShortsKitModal
             recipe={shortsKitTarget.recipe}
             shareUrl={shortsKitTarget.shareUrl}
+            user={user}
             onClose={() => setShortsKitTarget(null)}
           />
         )}
@@ -944,14 +989,19 @@ export function App() {
               openRecipe(recipe);
             }
           }}
-          onOpenShortsKit={(recipe, shareUrl) => {
-            setShortsKitTarget({ recipe, shareUrl });
-          }}
+          onOpenShortsKit={
+            isAdmin
+              ? (recipe, shareUrl) => {
+                  setShortsKitTarget({ recipe, shareUrl });
+                }
+              : undefined
+          }
         />
-        {shortsKitTarget && (
+        {shortsKitTarget && isAdmin && (
           <ShortsKitModal
             recipe={shortsKitTarget.recipe}
             shareUrl={shortsKitTarget.shareUrl}
+            user={user}
             onClose={() => setShortsKitTarget(null)}
           />
         )}
@@ -1147,12 +1197,16 @@ export function App() {
                 }
               : undefined
           }
-          onOpenShortsKit={() => {
-            const shareUrl = playingCommunityPost
-              ? `https://cook.heesoo.online/c/${playingCommunityPost.id}`
-              : `https://cook.heesoo.online/r/${selectedRecipe.videoId}`;
-            setShortsKitTarget({ recipe: selectedRecipe, shareUrl });
-          }}
+          onOpenShortsKit={
+            isAdmin
+              ? () => {
+                  const shareUrl = playingCommunityPost
+                    ? `https://cook.heesoo.online/c/${playingCommunityPost.id}`
+                    : `https://cook.heesoo.online/r/${selectedRecipe.videoId}`;
+                  setShortsKitTarget({ recipe: selectedRecipe, shareUrl });
+                }
+              : undefined
+          }
         />
       ) : (
         <main className="main-content">
@@ -1685,18 +1739,23 @@ export function App() {
           setComposerOpen(true);
         }}
         onMutated={() => setCommunityRefreshNonce((n) => n + 1)}
-        onOpenShortsKit={(post) => {
-          setShortsKitTarget({
-            recipe: communityPostToRecipe(post),
-            shareUrl: `https://cook.heesoo.online/c/${post.id}`,
-          });
-        }}
+        onOpenShortsKit={
+          isAdmin
+            ? (post) => {
+                setShortsKitTarget({
+                  recipe: communityPostToRecipe(post),
+                  shareUrl: `https://cook.heesoo.online/c/${post.id}`,
+                });
+              }
+            : undefined
+        }
       />
 
-      {shortsKitTarget && (
+      {shortsKitTarget && isAdmin && (
         <ShortsKitModal
           recipe={shortsKitTarget.recipe}
           shareUrl={shortsKitTarget.shareUrl}
+          user={user}
           onClose={() => setShortsKitTarget(null)}
         />
       )}

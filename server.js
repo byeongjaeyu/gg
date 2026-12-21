@@ -3983,6 +3983,11 @@ const flowPromptRateMap = new Map();
 const FLOW_PROMPT_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 app.post('/api/shorts/flow-prompts', async (req, res) => {
+  const authResult = await verifyAdminUser(req);
+  if (!authResult.ok) {
+    return res.status(authResult.status).json({ code: authResult.code, message: authResult.message });
+  }
+
   const title = clampString(req.body?.title, 100, '');
   const summary = clampString(req.body?.summary, 240, '');
   const category = clampString(req.body?.category, 40, '요리');

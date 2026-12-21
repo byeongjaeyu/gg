@@ -178,6 +178,8 @@ interface AdminDashboardProps {
   onExitAdmin: () => void;
   onOpenPostById: (postId: string) => void;
   onOpenShortsHub?: () => void;
+  onOpenShortsKitByPostId?: (postId: string) => void;
+  onOpenShortsKitByVideoId?: (videoId: string) => void;
 }
 
 export function AdminDashboard({
@@ -188,6 +190,8 @@ export function AdminDashboard({
   onExitAdmin,
   onOpenPostById,
   onOpenShortsHub,
+  onOpenShortsKitByPostId,
+  onOpenShortsKitByVideoId,
 }: AdminDashboardProps) {
   const [activeTab, setActiveTab] = useState<AdminTab>('reports');
   const [loading, setLoading] = useState<boolean>(true);
@@ -915,6 +919,15 @@ export function AdminDashboard({
                             </td>
                             <td className="admin-nowrap">
                               <div className="admin-row-actions">
+                                {onOpenShortsKitByPostId && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary compact"
+                                    onClick={() => onOpenShortsKitByPostId(p.id)}
+                                  >
+                                    <Video size={13} /> 쇼츠 키트
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   className="btn btn-ghost compact"
@@ -1465,14 +1478,25 @@ export function AdminDashboard({
                             <td className="admin-nowrap">{r.sourceType}</td>
                             <td className="admin-nowrap">{r.stepCount}단계</td>
                             <td className="admin-nowrap">
-                              <button
-                                type="button"
-                                className="btn btn-danger compact"
-                                onClick={() => void handleDeleteCachedRecipe(r.videoId, r.title)}
-                                disabled={busyId === r.videoId}
-                              >
-                                <Trash2 size={13} /> 캐시 삭제
-                              </button>
+                              <div className="admin-row-actions">
+                                {onOpenShortsKitByVideoId && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary compact"
+                                    onClick={() => onOpenShortsKitByVideoId(r.videoId)}
+                                  >
+                                    <Video size={13} /> 쇼츠 키트
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="btn btn-danger compact"
+                                  onClick={() => void handleDeleteCachedRecipe(r.videoId, r.title)}
+                                  disabled={busyId === r.videoId}
+                                >
+                                  <Trash2 size={13} /> 캐시 삭제
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         ))}

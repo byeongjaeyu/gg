@@ -41,7 +41,7 @@ export interface ShortsFeedItem {
 interface ShortsLinkHubProps {
   onGoHome: () => void;
   onPlayRecipe: (recipe: Recipe, communityPost?: CommunityPost) => void;
-  onOpenShortsKit: (recipe: Recipe, shareUrl: string) => void;
+  onOpenShortsKit?: (recipe: Recipe, shareUrl: string) => void;
 }
 
 type ShortsFilter = 'all' | 'fast' | 'community' | 'youtube';
@@ -269,17 +269,19 @@ export function ShortsLinkHub({
                       <Play size={14} />
                       원터치 요리 시작
                     </button>
-                    <button
-                      type="button"
-                      className="btn btn-secondary compact"
-                      onClick={() => {
-                        if (playable) onOpenShortsKit(playable, fullShareUrl);
-                      }}
-                      disabled={!playable}
-                    >
-                      <Video size={14} />
-                      쇼츠 키트
-                    </button>
+                    {onOpenShortsKit && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary compact"
+                        onClick={() => {
+                          if (playable) onOpenShortsKit(playable, fullShareUrl);
+                        }}
+                        disabled={!playable}
+                      >
+                        <Video size={14} />
+                        쇼츠 키트
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="btn btn-ghost compact"
@@ -287,7 +289,7 @@ export function ShortsLinkHub({
                       aria-label="레시피 링크 복사"
                     >
                       {copiedId === item.id ? <Check size={14} /> : <Copy size={14} />}
-                      <span>{copiedId === item.id ? '복사됨' : '링크'}</span>
+                      <span>{copiedId === item.id ? '복사됨' : '링크 공유'}</span>
                     </button>
                   </div>
                 </article>
@@ -298,7 +300,13 @@ export function ShortsLinkHub({
 
         <footer className="shorts-hub-footer">
           <p>
-            프로필 바이오 링크: <code>cook.heesoo.online/shorts</code>
+            {onOpenShortsKit ? (
+              <>
+                관리자 모드 · 프로필 링크: <code>cook.heesoo.online/shorts</code>
+              </>
+            ) : (
+              '쿡컷 CookCut · 유튜브 잡담 컷! 실전 요리 모드'
+            )}
           </p>
           <button type="button" className="text-link-btn" onClick={onGoHome}>
             쿡컷 전체 서비스 열기 →
