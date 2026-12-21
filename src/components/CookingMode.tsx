@@ -384,7 +384,7 @@ export function CookingMode({
       return;
     }
     const lines = missingIngredients.map((ing) => {
-      const scaled = scaleAmount(ing.amount, recipe.baseServings, servings);
+      const scaled = scaleAmount(ing.amount, recipe.baseServings, servings, ing.unit);
       const qty = scaled ? `${scaled}${ing.unit}` : ing.unit;
       return `- ${ing.name}${qty ? ` (${qty})` : ''}`;
     });
@@ -513,7 +513,7 @@ export function CookingMode({
   const isServingsScaled = Math.abs(servings - (recipe.baseServings || 1)) >= 0.001;
 
   const formatIngredientQty = (ing: { amount: number | null; unit: string }) => {
-    const scaled = scaleAmount(ing.amount, recipe.baseServings, servings);
+    const scaled = scaleAmount(ing.amount, recipe.baseServings, servings, ing.unit);
     if (scaled) return `${scaled}${ing.unit}`;
     if (ing.unit) return scaleRecipeText(ing.unit, recipe.baseServings, servings);
     return '적당량';

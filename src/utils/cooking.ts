@@ -23,41 +23,91 @@ export function extractYouTubeVideoId(input: string): string | null {
   return null;
 }
 
+const METRIC_INT_UNIT_RE = /^(?:ml|cc|g|그램|밀리리터|밀리)$/i;
+const METRIC_DEC_UNIT_RE = /^(?:kg|l|리터|oz|lb)$/i;
+
 export function scaleAmount(
   amount: number | null,
   baseServings: number,
-  targetServings: number
+  targetServings: number,
+  unit = ''
 ): string {
   if (amount === null || !Number.isFinite(amount)) return '';
   const safeBase = baseServings > 0 ? baseServings : 1;
-  const scaled = (amount * targetServings) / safeBase;
+  const isUnscaled = Math.abs(targetServings - safeBase) < 0.001;
+  const scaled = isUnscaled ? amount : (amount * targetServings) / safeBase;
 
+  if (scaled <= 0) return '약간';
+
+  const cleanUnit = unit.trim();
+  const isMetricInt = METRIC_INT_UNIT_RE.test(cleanUnit);
+  const isMetricDec = METRIC_DEC_UNIT_RE.test(cleanUnit);
+
+  // 1) Exact unscaled number: preserve cleanly without awkward fractions
+  if (isUnscaled) {
+    if (Number.isInteger(scaled)) return String(scaled);
+    if (!isMetricInt && !isMetricDec && scaled < 1) {
+      if (Math.abs(scaled - 0.5) < 0.04) return '1/2';
+      if (Math.abs(scaled - 0.25) < 0.04) return '1/4';
+      if (Math.abs(scaled - 0.75) < 0.04) return '3/4';
+      if (Math.abs(scaled - 1 / 3) < 0.04) return '1/3';
+      if (Math.abs(scaled - 2 / 3) < 0.04) return '2/3';
+    }
+    return String(Math.round(scaled * 100) / 100);
+  }
+
+  // 2) Metric weight/volume (ml, cc, g): NEVER show mixed fractions like "233과 1/3ml"
+  if (isMetricInt) {
+    const nearestInt = Math.round(scaled);
+    if (Math.abs(scaled - nearestInt) < 0.02 && nearestInt > 0) {
+      return String(nearestInt);
+    }
+    if (scaled >= 100) {
+      return String(Math.round(scaled / 10) * 10);
+    }
+    if (scaled >= 20) {
+      return String(Math.round(scaled / 5) * 5);
+    }
+    if (scaled >= 5) {
+      return String(Math.round(scaled));
+    }
+    const oneDec = Math.round(scaled * 10) / 10;
+    return oneDec > 0 ? String(oneDec) : '약간';
+  }
+
+  // 3) Large metric units (L, kg, oz, lb): clean decimals, never mixed fractions
+  if (isMetricDec) {
+    if (scaled < 0.5) {
+      const twoDec = Math.round(scaled * 100) / 100;
+      return twoDec > 0 ? String(twoDec) : '약간';
+    }
+    const oneDec = Math.round(scaled * 10) / 10;
+    return oneDec > 0 ? String(oneDec) : '약간';
+  }
+
+  // 4) Culinary spoon / cup / piece units (큰술, 컵, 개, 쪽, etc.)
   const rounded = Math.round(scaled * 100) / 100;
-  if (rounded === 0) return '약간';
+  if (rounded < 0.05) return '약간';
 
-  const whole = Math.floor(rounded);
-  const frac = Math.round((rounded - whole) * 100) / 100;
-
-  if (Math.abs(frac - 0.5) < 0.04) {
-    return whole > 0 ? `${whole}과 1/2` : '1/2';
-  }
-  if (Math.abs(frac - 0.25) < 0.04) {
-    return whole > 0 ? `${whole}과 1/4` : '1/4';
-  }
-  if (Math.abs(frac - 0.75) < 0.04) {
-    return whole > 0 ? `${whole}과 3/4` : '3/4';
-  }
-  if (Math.abs(frac - 0.33) < 0.05) {
-    return whole > 0 ? `${whole}과 1/3` : '1/3';
-  }
-  if (Math.abs(frac - 0.67) < 0.05) {
-    return whole > 0 ? `${whole}과 2/3` : '2/3';
-  }
-
+  // Never use fractions for numbers >= 10
   if (rounded >= 10) {
     return String(Math.round(rounded));
   }
-  return String(Math.round(rounded * 10) / 10);
+
+  // Friendly fractions ONLY for amounts < 1 (e.g. 1/2개, 1/3큰술, 2/3컵)
+  if (rounded < 1) {
+    if (Math.abs(rounded - 0.5) < 0.06) return '1/2';
+    if (Math.abs(rounded - 0.25) < 0.05) return '1/4';
+    if (Math.abs(rounded - 0.75) < 0.05) return '3/4';
+    if (Math.abs(rounded - 1 / 3) < 0.06) return '1/3';
+    if (Math.abs(rounded - 2 / 3) < 0.06) return '2/3';
+    const oneDec = Math.round(rounded * 10) / 10;
+    return oneDec > 0 ? String(oneDec) : '약간';
+  }
+
+  // For 1 <= amount < 10: round cleanly to nearest 0.5 (e.g. 1, 1.5, 2, 2.5)
+  const halfStep = Math.round(rounded * 2) / 2;
+  return String(halfStep);
 }
 
 export interface ScaledTextSegment {
@@ -142,11 +192,11 @@ export function scaleRecipeTextSegments(
     if (firstVal === null) {
       segments.push({ text: fullMatch, scaled: false });
     } else if (rangeSep && secondVal !== null) {
-      const s1 = scaleAmount(firstVal, safeBase, targetServings);
-      const s2 = scaleAmount(secondVal, safeBase, targetServings);
+      const s1 = scaleAmount(firstVal, safeBase, targetServings, unit);
+      const s2 = scaleAmount(secondVal, safeBase, targetServings, unit);
       segments.push({ text: `${s1}${rangeSep}${s2}${unit}`, scaled: true });
     } else {
-      const s1 = scaleAmount(firstVal, safeBase, targetServings);
+      const s1 = scaleAmount(firstVal, safeBase, targetServings, unit);
       segments.push({ text: `${s1}${unit}`, scaled: true });
     }
 
