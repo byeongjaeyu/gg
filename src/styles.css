@@ -2778,140 +2778,332 @@ body {
 
 
 /* ==========================================================================
-   HIGH-RES PIXEL ART COOKING LOADER (HEESOO_BORI INSPIRED)
+   WARM EDITORIAL COOKING LOADER (60FPS SIMMERING DUTCH OVEN)
    ========================================================================== */
-.pixel-loader-backdrop {
+.cook-loader-backdrop {
   position: fixed;
   inset: 0;
   z-index: 90;
-  background: rgba(34, 18, 28, 0.74);
-  backdrop-filter: blur(6px);
+  background: rgba(31, 21, 15, 0.52);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   display: grid;
   place-items: center;
   padding: 18px;
+  animation: cookLoaderFadeIn 0.22s ease-out both;
 }
 
-.pixel-loader-card {
+.cook-loader-card {
   width: 100%;
-  max-width: 480px;
-  background: #fff8ec;
-  color: #3a1d2d;
-  border: 4px solid #4a2338;
-  border-radius: 16px;
-  padding: 18px;
+  max-width: 440px;
+  background: #fffdf9;
+  color: #2a1d15;
+  border: 1px solid #eadfd2;
+  border-radius: 26px;
+  padding: 22px 22px 20px;
   box-shadow:
-    0 0 0 3px #f3d7b3 inset,
-    0 12px 0 rgba(74, 35, 56, 0.35),
-    0 24px 48px rgba(0, 0, 0, 0.38);
+    0 24px 60px rgba(42, 29, 21, 0.22),
+    0 4px 16px rgba(42, 29, 21, 0.08);
+  animation: cookLoaderCardPop 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.pixel-loader-top {
+.cook-loader-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-bottom: 12px;
+  margin-bottom: 14px;
 }
 
-.pixel-badge {
-  display: inline-block;
-  padding: 4px 10px;
-  background: #4a2338;
-  color: #fff6e5;
-  border-radius: 6px;
-  font-size: 0.74rem;
+.cook-loader-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: #fff2e8;
+  border: 1px solid #f4d3be;
+  color: #b93d12;
+  font-size: 0.76rem;
   font-weight: 800;
-  letter-spacing: 0.06em;
+  letter-spacing: -0.01em;
 }
 
-.pixel-percent {
-  font-size: 0.92rem;
+.cook-loader-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #d94f1e;
+  box-shadow: 0 0 0 0 rgba(217, 79, 30, 0.45);
+  animation: cookDotPulse 1.6s ease-out infinite;
+}
+
+.cook-loader-percent {
+  font-size: 0.9rem;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
-  color: #d9532f;
+  color: #d94f1e;
 }
 
-.pixel-stage-frame {
+.cook-loader-stage {
   width: 100%;
-  border: 3px solid #4a2338;
-  border-radius: 10px;
+  border-radius: 18px;
+  background: linear-gradient(180deg, #faf4ec 0%, #f5ece0 100%);
+  border: 1px solid #efe4d7;
+  padding: 10px 12px 6px;
   overflow: hidden;
-  background: #fff7ea;
-  box-shadow: 0 4px 0 #e6cfb2;
 }
 
-.pixel-canvas {
+.cook-loader-svg {
   display: block;
   width: 100%;
+  max-width: 280px;
   height: auto;
-  image-rendering: pixelated;
-  image-rendering: crisp-edges;
+  margin: 0 auto;
 }
 
-.pixel-dialog-box {
-  margin-top: 14px;
-  padding: 12px 14px;
-  background: #ffffff;
-  border: 3px solid #4a2338;
-  border-radius: 10px;
-  box-shadow: 0 3px 0 #ead7be;
+.cook-pot-lid {
+  transform-origin: 140px 76px;
+  animation: cookLidSimmer 2.2s ease-in-out infinite;
 }
 
-.pixel-dialog-text {
+.cook-steam-wisp {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+}
+
+.cook-steam-1 {
+  animation: cookSteamRise 2.6s ease-out infinite;
+}
+
+.cook-steam-2 {
+  animation: cookSteamRise 2.6s ease-out 0.85s infinite;
+}
+
+.cook-steam-3 {
+  animation: cookSteamRise 2.6s ease-out 1.7s infinite;
+}
+
+.cook-hearth-pulse {
+  transform-origin: 140px 116px;
+  animation: cookHearthBreath 2.4s ease-in-out infinite;
+}
+
+.cook-burner-glow {
+  animation: cookBurnerPulse 1.9s ease-in-out infinite;
+}
+
+.cook-mote {
+  opacity: 0;
+}
+
+.cook-mote-1 {
+  animation: cookMoteFloat 2.8s ease-out 0.2s infinite;
+}
+
+.cook-mote-2 {
+  animation: cookMoteFloat 2.8s ease-out 1.1s infinite;
+}
+
+.cook-mote-3 {
+  animation: cookMoteFloat 2.8s ease-out 2s infinite;
+}
+
+.cook-loader-copy {
+  margin-top: 16px;
+  text-align: center;
+}
+
+.cook-loader-headline {
   margin: 0;
-  font-size: 0.96rem;
+  font-size: 1rem;
   font-weight: 800;
-  color: #3a1d2d;
-  line-height: 1.45;
+  color: #231812;
+  letter-spacing: -0.02em;
+  line-height: 1.4;
+  animation: cookTextFade 0.35s ease-out both;
 }
 
-.pixel-dish-hint {
-  margin: 6px 0 0;
-  font-size: 0.8rem;
-  font-weight: 600;
-  color: #825b6e;
+.cook-loader-dish {
+  margin: 6px auto 0;
+  max-width: 100%;
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: #f6efe7;
+  color: #6b564a;
+  font-size: 0.78rem;
+  font-weight: 700;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.pixel-progress-bar {
+.cook-loader-track {
+  margin-top: 15px;
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: #f1e6da;
+  overflow: hidden;
+}
+
+.cook-loader-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #d94f1e 0%, #ef7c3d 55%, #d94f1e 100%);
+  background-size: 200% 100%;
+  transition: width 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: cookBarShimmer 1.8s linear infinite;
+}
+
+.cook-loader-steps {
   margin-top: 14px;
   display: grid;
-  grid-template-columns: repeat(16, 1fr);
-  gap: 4px;
-  padding: 6px;
-  background: #4a2338;
-  border-radius: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
 }
 
-.pixel-progress-cell {
-  height: 11px;
-  border-radius: 2px;
-  background: #6d4158;
-  transition: background 0.2s ease;
+.cook-loader-step {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 10px;
+  border-radius: 11px;
+  background: #faf6f1;
+  border: 1px solid #efe5d9;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #8c786c;
+  transition: background 0.25s ease, border-color 0.25s ease, color 0.25s ease;
 }
 
-.pixel-progress-cell.is-filled {
-  background: #ff8e4b;
-  box-shadow: 0 -2px 0 #ffd166 inset;
+.cook-loader-step-icon {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: #e9ddd0;
+  color: #7c675b;
+  font-size: 0.67rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
-.pixel-loader-sub {
-  margin: 12px 0 0;
+.cook-loader-step.is-current {
+  background: #fff4eb;
+  border-color: #f3c8ad;
+  color: #b93d12;
+}
+
+.cook-loader-step.is-current .cook-loader-step-icon {
+  background: #d94f1e;
+  color: #fff;
+}
+
+.cook-loader-step.is-done {
+  background: #f2faf4;
+  border-color: #cbead4;
+  color: #1f7444;
+}
+
+.cook-loader-step.is-done .cook-loader-step-icon {
+  background: #229354;
+  color: #fff;
+}
+
+.cook-loader-footnote {
+  margin: 14px 0 0;
   text-align: center;
-  font-size: 0.78rem;
+  font-size: 0.74rem;
   font-weight: 600;
-  color: #7c5b6a;
+  color: #8e796d;
+}
+
+@keyframes cookLoaderFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes cookLoaderCardPop {
+  from { opacity: 0; transform: translateY(10px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes cookTextFade {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes cookDotPulse {
+  0% { box-shadow: 0 0 0 0 rgba(217, 79, 30, 0.5); }
+  70% { box-shadow: 0 0 0 7px rgba(217, 79, 30, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(217, 79, 30, 0); }
+}
+
+@keyframes cookLidSimmer {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  22% { transform: translateY(-2.4px) rotate(-1.3deg); }
+  36% { transform: translateY(-0.5px) rotate(0.4deg); }
+  54% { transform: translateY(-2px) rotate(1.2deg); }
+  70% { transform: translateY(0) rotate(0deg); }
+}
+
+@keyframes cookSteamRise {
+  0% { opacity: 0; transform: translateY(8px) scaleY(0.82); }
+  25% { opacity: 0.78; }
+  75% { opacity: 0.35; }
+  100% { opacity: 0; transform: translateY(-16px) scaleY(1.08); }
+}
+
+@keyframes cookHearthBreath {
+  0%, 100% { opacity: 0.8; transform: scale(0.98); }
+  50% { opacity: 1; transform: scale(1.04); }
+}
+
+@keyframes cookBurnerPulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.82; }
+}
+
+@keyframes cookMoteFloat {
+  0% { opacity: 0; transform: translateY(8px) scale(0.6); }
+  30% { opacity: 0.75; }
+  100% { opacity: 0; transform: translateY(-24px) scale(1.1); }
+}
+
+@keyframes cookBarShimmer {
+  from { background-position: 200% 0; }
+  to { background-position: 0% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cook-pot-lid,
+  .cook-steam-wisp,
+  .cook-hearth-pulse,
+  .cook-burner-glow,
+  .cook-mote,
+  .cook-loader-live-dot,
+  .cook-loader-fill {
+    animation: none;
+  }
 }
 
 @media (max-width: 480px) {
-  .pixel-loader-card {
-    padding: 14px;
+  .cook-loader-card {
+    padding: 18px 16px 16px;
+    border-radius: 22px;
   }
 
-  .pixel-dialog-text {
-    font-size: 0.9rem;
+  .cook-loader-headline {
+    font-size: 0.93rem;
+  }
+
+  .cook-loader-step {
+    font-size: 0.72rem;
+    padding: 6px 8px;
   }
 }
 

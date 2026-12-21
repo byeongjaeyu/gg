@@ -1,335 +1,250 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { Check } from 'lucide-react';
 
 interface PixelCookingLoaderProps {
   visible: boolean;
   dishHint?: string;
 }
 
-const COOKING_MESSAGES = [
-  '희수 셰프가 유튜브 잡담을 싹둑 자르는 중...',
-  '재료 계량표랑 숨은 꿀팁을 꼼꼼히 적는 중...',
-  '단계별 불 세기와 원터치 타이머를 맞추는 중...',
-  '전체화면 실전 요리 모드를 차리는 중...',
+const COOKING_STAGES = [
+  {
+    threshold: 0,
+    label: '잡담 컷 · 핵심 추출',
+    headline: '영상 속 잡담을 걷어내고 있어요',
+  },
+  {
+    threshold: 30,
+    label: '재료 · 인분 계량',
+    headline: '인분별 재료 계량표를 맞추는 중이에요',
+  },
+  {
+    threshold: 58,
+    label: '1줄 순서 · 불 세기',
+    headline: '1줄 조리 순서와 불 세기를 정리하고 있어요',
+  },
+  {
+    threshold: 80,
+    label: '원터치 타이머 세팅',
+    headline: '실전 요리 모드와 타이머를 차리는 중이에요',
+  },
 ];
-
-const HEESOO_FRAMES = [
-  '/pixel-art/heesu/right_0.png',
-  '/pixel-art/heesu/right_1.png',
-  '/pixel-art/heesu/right_2.png',
-  '/pixel-art/heesu/cast_0.png',
-  '/pixel-art/heesu/win_0.png',
-];
-
-// Horizontal body anchor ratio per sprite so Heesoo stays grounded without jitter
-const HEESOO_ANCHOR_X = [0.5, 0.5, 0.5, 0.4, 0.48];
-
-// Preload Heesoo sprites immediately so the loader renders on frame 1 with zero delay
-const PRELOADED_HEESOO: HTMLImageElement[] =
-  typeof window !== 'undefined'
-    ? HEESOO_FRAMES.map((src) => {
-        const img = new Image();
-        img.src = src;
-        return img;
-      })
-    : [];
-
-const OUTLINE = '#4A2338';
-
-function drawPixelRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  color: string
-) {
-  ctx.fillStyle = color;
-  ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
-}
-
-function drawSparkle(ctx: CanvasRenderingContext2D, x: number, y: number, phase: number, color: string) {
-  const s = phase % 2 === 0 ? 3 : 2;
-  drawPixelRect(ctx, x - s, y, s * 2 + 1, 1, color);
-  drawPixelRect(ctx, x, y - s, 1, s * 2 + 1, color);
-  drawPixelRect(ctx, x, y, 1, 1, '#FFFFFF');
-}
-
-function drawIngredientPixel(ctx: CanvasRenderingContext2D, x: number, y: number, kind: number) {
-  const rx = Math.round(x);
-  const ry = Math.round(y);
-  if (kind === 0) {
-    // Scallion ring (대파)
-    drawPixelRect(ctx, rx - 3, ry - 3, 7, 7, OUTLINE);
-    drawPixelRect(ctx, rx - 2, ry - 2, 5, 5, '#46A758');
-    drawPixelRect(ctx, rx - 1, ry - 1, 3, 3, '#E8F7D4');
-  } else if (kind === 1) {
-    // Carrot cube (당근)
-    drawPixelRect(ctx, rx - 3, ry - 3, 7, 7, OUTLINE);
-    drawPixelRect(ctx, rx - 2, ry - 2, 5, 5, '#F27D2C');
-    drawPixelRect(ctx, rx - 2, ry - 2, 2, 2, '#FFB26B');
-  } else if (kind === 2) {
-    // Red chili / tomato (고추/토마토)
-    drawPixelRect(ctx, rx - 3, ry - 3, 7, 7, OUTLINE);
-    drawPixelRect(ctx, rx - 2, ry - 2, 5, 5, '#E5484D');
-    drawPixelRect(ctx, rx - 1, ry - 2, 2, 1, '#FF9A9E');
-    drawPixelRect(ctx, rx, ry - 4, 2, 2, '#3B8A4E');
-  } else {
-    // Garlic clove (마늘)
-    drawPixelRect(ctx, rx - 3, ry - 2, 6, 6, OUTLINE);
-    drawPixelRect(ctx, rx - 2, ry - 1, 4, 4, '#FFF6DC');
-    drawPixelRect(ctx, rx - 1, ry - 3, 2, 2, '#E8D5B0');
-  }
-}
 
 export function PixelCookingLoader({ visible, dishHint }: PixelCookingLoaderProps) {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [msgIndex, setMsgIndex] = useState(0);
-  const [progress, setProgress] = useState(14);
+  const [progress, setProgress] = useState(12);
 
   useEffect(() => {
     if (!visible) {
-      setMsgIndex(0);
-      setProgress(14);
+      setProgress(12);
       return;
     }
 
-    const msgTimer = window.setInterval(() => {
-      setMsgIndex((prev) => (prev + 1) % COOKING_MESSAGES.length);
-    }, 2600);
-
     const progTimer = window.setInterval(() => {
       setProgress((prev) => {
-        if (prev >= 92) return 92;
-        const step = prev < 50 ? 5 : prev < 78 ? 3 : 1;
-        return Math.min(92, prev + step);
+        if (prev >= 93) return 93;
+        const step = prev < 44 ? 5 : prev < 74 ? 3 : 1;
+        return Math.min(93, prev + step);
       });
-    }, 450);
+    }, 420);
 
     return () => {
-      window.clearInterval(msgTimer);
       window.clearInterval(progTimer);
     };
   }, [visible]);
 
-  useEffect(() => {
-    if (!visible) return;
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const images = PRELOADED_HEESOO;
-
-    let rafId = 0;
-    let startMs: number | null = null;
-
-    const render = (now: number) => {
-      if (startMs === null) startMs = now;
-      const elapsed = Math.max(0, (now - startMs) / 1000);
-      const tick = Math.max(0, Math.floor(elapsed * 5)); // crisp 5 FPS pixel animation step
-      const W = canvas.width; // 240
-      const H = canvas.height; // 132
-
-      ctx.imageSmoothingEnabled = false;
-
-      // 1. Warm cozy pixel kitchen tiled wall
-      drawPixelRect(ctx, 0, 0, W, H, '#FFF7EA');
-      for (let ty = 0; ty < 92; ty += 16) {
-        drawPixelRect(ctx, 0, ty, W, 1, '#F2E4CE');
-        for (let tx = (ty % 32 === 0 ? 0 : 8); tx < W; tx += 16) {
-          drawPixelRect(ctx, tx, ty, 1, 16, '#F2E4CE');
-        }
-      }
-
-      // 2. Kitchen shelf + cute pixel jars high on upper-left wall (clear of Heesoo's cap)
-      drawPixelRect(ctx, 8, 18, 40, 4, OUTLINE);
-      drawPixelRect(ctx, 9, 19, 38, 2, '#C98C53');
-      // Spice jar 1 (red)
-      drawPixelRect(ctx, 13, 6, 10, 12, OUTLINE);
-      drawPixelRect(ctx, 14, 7, 8, 10, '#FFFFFF');
-      drawPixelRect(ctx, 14, 11, 8, 6, '#E5533D');
-      drawPixelRect(ctx, 14, 5, 8, 2, '#D9A05B');
-      // Spice jar 2 (herb green)
-      drawPixelRect(ctx, 27, 8, 10, 10, OUTLINE);
-      drawPixelRect(ctx, 28, 9, 8, 8, '#FFFFFF');
-      drawPixelRect(ctx, 28, 12, 8, 5, '#46A758');
-      drawPixelRect(ctx, 28, 7, 8, 2, '#D9A05B');
-
-      // Hanging ladle on right wall rack
-      drawPixelRect(ctx, 204, 18, 24, 3, OUTLINE);
-      drawPixelRect(ctx, 205, 19, 22, 1, '#C98C53');
-      drawPixelRect(ctx, 215, 21, 2, 16, OUTLINE);
-      drawPixelRect(ctx, 212, 35, 8, 6, OUTLINE);
-      drawPixelRect(ctx, 213, 36, 6, 4, '#B5B8C2');
-
-      // 3. Wooden kitchen counter
-      drawPixelRect(ctx, 0, 92, W, 2, OUTLINE);
-      drawPixelRect(ctx, 0, 94, W, 10, '#E3B078');
-      drawPixelRect(ctx, 0, 104, W, 2, OUTLINE);
-      drawPixelRect(ctx, 0, 106, W, 26, '#C4844A');
-      // Counter cabinet panel lines
-      drawPixelRect(ctx, 14, 111, 66, 16, '#B0703B');
-      drawPixelRect(ctx, 92, 111, 134, 16, '#B0703B');
-      drawPixelRect(ctx, 44, 117, 6, 2, '#FFF2D6');
-      drawPixelRect(ctx, 154, 117, 10, 2, '#FFF2D6');
-
-      // 4. Stove burner + flickering pixel flame (right side)
-      const potX = 166;
-      const stoveY = 90;
-      drawPixelRect(ctx, potX - 28, stoveY, 56, 4, OUTLINE);
-      drawPixelRect(ctx, potX - 27, stoveY + 1, 54, 2, '#695C54');
-
-      // Animated pixel flames under pot
-      const flamePhase = tick % 3;
-      const flameHeights = [
-        [5, 8, 6, 9, 5],
-        [7, 6, 9, 6, 7],
-        [6, 9, 5, 8, 6],
-      ][flamePhase];
-      flameHeights.forEach((fh, idx) => {
-        const fx = potX - 18 + idx * 8;
-        drawPixelRect(ctx, fx, stoveY - fh, 5, fh, '#FF6B2B');
-        drawPixelRect(ctx, fx + 1, stoveY - Math.max(2, fh - 2), 3, Math.max(2, fh - 2), '#FFD166');
-        drawPixelRect(ctx, fx + 2, stoveY - 2, 1, 2, '#FFF9D6');
-      });
-
-      // 5. Cast-iron terracotta pixel cooking pot
-      const potY = 60;
-      // Pot handles
-      drawPixelRect(ctx, potX - 31, potY + 6, 7, 5, OUTLINE);
-      drawPixelRect(ctx, potX + 24, potY + 6, 7, 5, OUTLINE);
-      drawPixelRect(ctx, potX - 30, potY + 7, 5, 3, '#B53D1E');
-      drawPixelRect(ctx, potX + 25, potY + 7, 5, 3, '#B53D1E');
-      // Pot body
-      drawPixelRect(ctx, potX - 25, potY + 2, 50, 24, OUTLINE);
-      drawPixelRect(ctx, potX - 24, potY + 3, 48, 22, '#D9532F');
-      drawPixelRect(ctx, potX - 24, potY + 19, 48, 6, '#B83D1D');
-      // Glossy pixel highlight on pot
-      drawPixelRect(ctx, potX - 19, potY + 6, 4, 11, '#F18162');
-      drawPixelRect(ctx, potX - 19, potY + 19, 4, 2, '#F18162');
-      // Rim
-      drawPixelRect(ctx, potX - 27, potY, 54, 5, OUTLINE);
-      drawPixelRect(ctx, potX - 26, potY + 1, 52, 3, '#E86A47');
-
-      // Rattling pot lid (bounces slightly on odd ticks)
-      const lidLift = tick % 4 === 1 ? -3 : tick % 4 === 3 ? -1 : 0;
-      const lidTilt = tick % 4 === 1 ? 1 : 0;
-      drawPixelRect(ctx, potX - 23 + lidTilt, potY - 4 + lidLift, 46, 5, OUTLINE);
-      drawPixelRect(ctx, potX - 22 + lidTilt, potY - 3 + lidLift, 44, 3, '#D9532F');
-      drawPixelRect(ctx, potX - 18 + lidTilt, potY - 3 + lidLift, 12, 1, '#F59B82');
-      // Lid knob
-      drawPixelRect(ctx, potX - 4 + lidTilt, potY - 8 + lidLift, 8, 5, OUTLINE);
-      drawPixelRect(ctx, potX - 3 + lidTilt, potY - 7 + lidLift, 6, 3, '#F6C453');
-
-      // 6. Rising pixel steam puffs from pot
-      for (let i = 0; i < 4; i++) {
-        const p = (elapsed * 0.65 + i * 0.25) % 1;
-        const sx = potX - 12 + i * 8 + Math.sin(elapsed * 3 + i * 2) * 3;
-        const sy = potY - 10 - p * 34;
-        const size = p < 0.3 ? 4 : p < 0.7 ? 6 : 4;
-        ctx.globalAlpha = Math.max(0, 1 - p * 1.05);
-        drawPixelRect(ctx, sx, sy, size, size, '#FFFFFF');
-        drawPixelRect(ctx, sx + 1, sy + 1, size - 2, size - 2, '#FFF2DF');
-        ctx.globalAlpha = 1;
-      }
-
-      // 7. Arcing pixel ingredients flying from Heesoo's hands into the pot
-      for (let i = 0; i < 3; i++) {
-        const t = (elapsed * 0.72 + i * 0.33) % 1;
-        const ix = 86 + t * (potX - 86);
-        const arcHeight = Math.sin(t * Math.PI) * 38;
-        const iy = 62 - arcHeight;
-        if (t < 0.92) {
-          drawIngredientPixel(ctx, ix, iy, (i + Math.floor(elapsed * 0.72)) % 4);
-        }
-      }
-
-      // 8. Chef Heesoo (using high-res pixel sprites from heesoo_bori!)
-      // Bustle right -> toss ingredients (cast_0) -> bustle -> cheer (win_0)
-      const seq = [0, 1, 2, 1, 3, 3, 0, 1, 2, 1, 4, 4];
-      const spriteIdx = seq[tick % seq.length];
-      const heesooImg = images[spriteIdx];
-      const heesooHop = spriteIdx === 4 ? -3 : spriteIdx === 3 ? -1 : tick % 2 === 0 ? -2 : 0;
-      const heesooX = 56;
-      const heesooBaseY = 93;
-
-      // Ground shadow under Heesoo
-      drawPixelRect(ctx, heesooX - 18, heesooBaseY - 2, 36, 4, 'rgba(74, 35, 56, 0.22)');
-
-      if (heesooImg && heesooImg.complete && heesooImg.naturalWidth > 0) {
-        const drawH = 64;
-        const drawW = Math.round((heesooImg.naturalWidth / heesooImg.naturalHeight) * drawH);
-        const anchorX = HEESOO_ANCHOR_X[spriteIdx] ?? 0.5;
-        const dx = Math.round(heesooX - drawW * anchorX);
-        const dy = Math.round(heesooBaseY - drawH + heesooHop);
-        ctx.drawImage(heesooImg, dx, dy, drawW, drawH);
-      }
-
-      // Cute happy pixel sparkles & heart when Heesoo cheers
-      drawSparkle(ctx, 114, 24, tick, '#F4A236');
-      drawSparkle(ctx, 198, 42, tick + 1, '#D9532F');
-      drawSparkle(ctx, 16, 48, tick, '#46A758');
-      if (spriteIdx === 4) {
-        // Tiny pixel heart above Heesoo
-        const hx = heesooX + 24;
-        const hy = 24 + heesooHop;
-        drawPixelRect(ctx, hx, hy, 2, 2, '#E5484D');
-        drawPixelRect(ctx, hx + 3, hy, 2, 2, '#E5484D');
-        drawPixelRect(ctx, hx, hy + 1, 5, 2, '#E5484D');
-        drawPixelRect(ctx, hx + 1, hy + 3, 3, 1, '#E5484D');
-        drawPixelRect(ctx, hx + 2, hy + 4, 1, 1, '#E5484D');
-      }
-
-      rafId = window.requestAnimationFrame(render);
-    };
-
-    rafId = window.requestAnimationFrame(render);
-    return () => window.cancelAnimationFrame(rafId);
-  }, [visible]);
-
   if (!visible) return null;
 
-  const totalBlocks = 16;
-  const filledBlocks = Math.max(2, Math.round((progress / 100) * totalBlocks));
+  let activeStageIdx = 0;
+  for (let i = 0; i < COOKING_STAGES.length; i++) {
+    if (progress >= COOKING_STAGES[i].threshold) {
+      activeStageIdx = i;
+    }
+  }
+  const activeStage = COOKING_STAGES[activeStageIdx];
 
   return (
     <div
-      className="pixel-loader-backdrop"
+      className="cook-loader-backdrop"
       role="status"
       aria-live="polite"
-      aria-label="희수 셰프가 요리 레시피를 분석 중입니다"
+      aria-label="요리 레시피를 분석하고 정리하는 중입니다"
     >
-      <div className="pixel-loader-card">
-        <div className="pixel-loader-top">
-          <span className="pixel-badge">CHEF HEESOO · AI COOKING</span>
-          <span className="pixel-percent">{progress}%</span>
+      <div className="cook-loader-card">
+        <div className="cook-loader-head">
+          <span className="cook-loader-pill">
+            <span className="cook-loader-live-dot" aria-hidden="true" />
+            쿡컷 AI 레시피 정리 중
+          </span>
+          <span className="cook-loader-percent">{progress}%</span>
         </div>
 
-        <div className="pixel-stage-frame">
-          <canvas
-            ref={canvasRef}
-            width={240}
-            height={132}
-            className="pixel-canvas"
-          />
-        </div>
+        {/* Warm Editorial Simmering Dutch Oven Illustration (60fps SVG + CSS) */}
+        <div className="cook-loader-stage" aria-hidden="true">
+          <svg
+            viewBox="0 0 280 154"
+            className="cook-loader-svg"
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
+          >
+            <defs>
+              <radialGradient id="cookHearthGlow" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stopColor="#F27E3E" stopOpacity="0.34" />
+                <stop offset="62%" stopColor="#E6642D" stopOpacity="0.10" />
+                <stop offset="100%" stopColor="#E6642D" stopOpacity="0" />
+              </radialGradient>
+              <linearGradient id="cookPotBody" x1="88" y1="78" x2="192" y2="128" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stopColor="#E35D2B" />
+                <stop offset="55%" stopColor="#D1491B" />
+                <stop offset="100%" stopColor="#B13810" />
+              </linearGradient>
+              <linearGradient id="cookPotLid" x1="94" y1="62" x2="186" y2="82" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stopColor="#EC6E3D" />
+                <stop offset="100%" stopColor="#C94418" />
+              </linearGradient>
+              <linearGradient id="cookBrassKnob" x1="132" y1="53" x2="148" y2="65" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stopColor="#F4CF82" />
+                <stop offset="100%" stopColor="#C78F37" />
+              </linearGradient>
+              <linearGradient id="cookSteamFade" x1="0" y1="1" x2="0" y2="0">
+                <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.88" />
+                <stop offset="100%" stopColor="#FFF5EA" stopOpacity="0" />
+              </linearGradient>
+            </defs>
 
-        <div className="pixel-dialog-box">
-          <p className="pixel-dialog-text">{COOKING_MESSAGES[msgIndex]}</p>
-          {dishHint && <p className="pixel-dish-hint">요리: {dishHint}</p>}
-        </div>
+            {/* Soft warm kitchen ambient halo */}
+            <ellipse cx="140" cy="116" rx="92" ry="30" fill="url(#cookHearthGlow)" className="cook-hearth-pulse" />
 
-        <div className="pixel-progress-bar" aria-hidden="true">
-          {Array.from({ length: totalBlocks }).map((_, i) => (
-            <span
-              key={i}
-              className={`pixel-progress-cell ${i < filledBlocks ? 'is-filled' : ''}`}
+            {/* Subtle kitchen counter hairline */}
+            <line x1="34" y1="128" x2="246" y2="128" stroke="#E5D7C8" strokeWidth="1.5" strokeLinecap="round" />
+
+            {/* Minimal induction stove base */}
+            <rect x="92" y="123" width="96" height="5" rx="2.5" fill="#3C2D24" opacity="0.86" />
+            <ellipse cx="140" cy="123" rx="38" ry="4" fill="#F27E3E" className="cook-burner-glow" />
+
+            {/* Grounded soft cast shadow under Dutch oven */}
+            <ellipse cx="140" cy="123" rx="50" ry="6.5" fill="#2A1D15" opacity="0.14" />
+
+            {/* Rising organic steam wisps */}
+            <g className="cook-steam-wisp cook-steam-1">
+              <path
+                d="M122 66 C117 55, 127 45, 121 33 C117 25, 123 19, 126 14"
+                stroke="#D9C3AE"
+                strokeWidth="3.2"
+                strokeLinecap="round"
+                opacity="0.72"
+              />
+            </g>
+            <g className="cook-steam-wisp cook-steam-2">
+              <path
+                d="M140 62 C145 50, 134 39, 141 26 C145 19, 139 13, 137 9"
+                stroke="#CFAF93"
+                strokeWidth="3.6"
+                strokeLinecap="round"
+                opacity="0.78"
+              />
+            </g>
+            <g className="cook-steam-wisp cook-steam-3">
+              <path
+                d="M158 66 C163 55, 154 45, 160 33 C163 26, 158 20, 155 15"
+                stroke="#D9C3AE"
+                strokeWidth="3"
+                strokeLinecap="round"
+                opacity="0.68"
+              />
+            </g>
+
+            {/* Subtle floating aroma motes */}
+            <circle cx="110" cy="54" r="2.2" fill="#E8A25B" className="cook-mote cook-mote-1" />
+            <circle cx="171" cy="50" r="2" fill="#D94F1E" className="cook-mote cook-mote-2" />
+            <circle cx="148" cy="40" r="1.8" fill="#E8B866" className="cook-mote cook-mote-3" />
+
+            {/* Dutch Oven Handles */}
+            <path
+              d="M90 87 C80 87, 79 97, 90 98"
+              stroke="#B83D14"
+              strokeWidth="4.5"
+              strokeLinecap="round"
             />
-          ))}
+            <path
+              d="M190 87 C200 87, 201 97, 190 98"
+              stroke="#B83D14"
+              strokeWidth="4.5"
+              strokeLinecap="round"
+            />
+
+            {/* Dutch Oven Pot Body */}
+            <path
+              d="M90 81 H190 V106 C190 116.5 181.5 123 171 123 H109 C98.5 123 90 116.5 90 106 V81 Z"
+              fill="url(#cookPotBody)"
+            />
+            {/* Ceramic glaze highlight */}
+            <rect x="99" y="88" width="6.5" height="24" rx="3.25" fill="#FFFFFF" opacity="0.22" />
+            <circle cx="102.25" cy="116" r="2.2" fill="#FFFFFF" opacity="0.18" />
+            {/* Rim Lip */}
+            <rect x="86" y="77" width="108" height="6.5" rx="3.25" fill="#B53B12" />
+            <rect x="87" y="77.5" width="106" height="2.4" rx="1.2" fill="#F28B63" opacity="0.55" />
+
+            {/* Gently Simmering Lid Group */}
+            <g className="cook-pot-lid">
+              {/* Lid Dome */}
+              <path
+                d="M91 77 C93 66, 111 62, 140 62 C169 62, 187 66, 189 77 Z"
+                fill="url(#cookPotLid)"
+              />
+              {/* Soft specular arc on lid */}
+              <path
+                d="M104 71 C111 67, 123 65.5, 134 65.5"
+                stroke="#FFFFFF"
+                strokeWidth="2.4"
+                strokeLinecap="round"
+                opacity="0.32"
+              />
+              {/* Lid Rim */}
+              <rect x="88" y="74.5" width="104" height="3.8" rx="1.9" fill="#C44116" />
+              {/* Brushed Brass Knob */}
+              <rect x="136.5" y="58" width="7" height="5" rx="1.5" fill="#B57E2E" />
+              <ellipse cx="140" cy="56.5" rx="9" ry="4" fill="url(#cookBrassKnob)" />
+              <ellipse cx="137.5" cy="55.4" rx="3.5" ry="1.1" fill="#FFF4D4" opacity="0.7" />
+            </g>
+          </svg>
         </div>
 
-        <p className="pixel-loader-sub">
-          보통 5~15초 정도 걸려요 · 한 번 분석한 영상은 다음부터 0.1초 만에 열립니다
+        <div className="cook-loader-copy">
+          <p className="cook-loader-headline" key={activeStage.headline}>
+            {activeStage.headline}
+          </p>
+          {dishHint && (
+            <p className="cook-loader-dish" title={dishHint}>
+              {dishHint}
+            </p>
+          )}
+        </div>
+
+        {/* Fluid progress bar */}
+        <div className="cook-loader-track" aria-hidden="true">
+          <div className="cook-loader-fill" style={{ width: `${progress}%` }} />
+        </div>
+
+        {/* 4-Stage Pipeline Pills */}
+        <div className="cook-loader-steps" aria-hidden="true">
+          {COOKING_STAGES.map((stage, idx) => {
+            const isDone = idx < activeStageIdx;
+            const isCurrent = idx === activeStageIdx;
+            return (
+              <div
+                key={stage.label}
+                className={`cook-loader-step ${isDone ? 'is-done' : ''} ${isCurrent ? 'is-current' : ''}`}
+              >
+                <span className="cook-loader-step-icon">
+                  {isDone ? <Check size={11} strokeWidth={3} /> : idx + 1}
+                </span>
+                <span>{stage.label}</span>
+              </div>
+            );
+          })}
+        </div>
+
+        <p className="cook-loader-footnote">
+          보통 5~15초 걸려요 · 한 번 정리한 영상은 다음부터 즉시 열립니다
         </p>
       </div>
     </div>
