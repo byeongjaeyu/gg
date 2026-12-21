@@ -771,10 +771,15 @@ export function CookingMode({
                   </button>
                 </div>
 
+                <p className="coupang-ftc-notice">
+                  이 페이지의 재료 구매 링크는 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다.
+                </p>
+
                 <ul className="ingredient-list">
                   {recipe.ingredients.map((ing, idx) => {
                     const isChecked = checkedIngredients.includes(ing.name);
                     const quantityLabel = formatIngredientQty(ing);
+                    const coupangQuery = (ing.coupangQuery || ing.name || '').trim();
                     return (
                       <li
                         key={`${ing.name}-${idx}`}
@@ -804,12 +809,13 @@ export function CookingMode({
                             {quantityLabel}
                           </span>
                         </button>
-                        {!isChecked && ing.coupangQuery && (
+                        {!isChecked && coupangQuery && (
                           <a
-                            href={buildCoupangSearchUrl(ing.coupangQuery)}
+                            href={buildCoupangSearchUrl(coupangQuery, recipe.title)}
                             target="_blank"
-                            rel="noopener noreferrer"
+                            rel="noopener noreferrer sponsored"
                             className="coupang-btn"
+                            title={`${ing.name} 쿠팡에서 보기`}
                           >
                             <ShoppingCart size={13} />
                             <span>담기</span>
@@ -1362,10 +1368,15 @@ export function CookingMode({
               </div>
             </div>
 
+            <p className="coupang-ftc-notice">
+              이 페이지의 재료 구매 링크는 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다.
+            </p>
+
             <ul className="ingredient-list">
               {recipe.ingredients.map((ing, idx) => {
                 const isChecked = checkedIngredients.includes(ing.name);
                 const quantityLabel = formatIngredientQty(ing);
+                const coupangQuery = (ing.coupangQuery || ing.name || '').trim();
                 return (
                   <li
                     key={`${ing.name}-${idx}`}
@@ -1396,12 +1407,13 @@ export function CookingMode({
                       </span>
                     </button>
 
-                    {!isChecked && ing.coupangQuery && (
+                    {!isChecked && coupangQuery && (
                       <a
-                        href={buildCoupangSearchUrl(ing.coupangQuery)}
+                        href={buildCoupangSearchUrl(coupangQuery, recipe.title)}
                         target="_blank"
-                        rel="noopener noreferrer"
+                        rel="noopener noreferrer sponsored"
                         className="coupang-btn"
+                        title={`${ing.name} 쿠팡에서 보기`}
                       >
                         <ShoppingCart size={13} />
                         <span>담기</span>

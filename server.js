@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initializeApp, getApps } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import { getFirestore } from 'firebase-admin/firestore';
+import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2652,16 +2652,30 @@ app.get('/api/admin/overview', async (req, res) => {
   }
 
   try {
-    const [ordersSnap, walletsSnap, postsSnap, reportsSnap, recipesSnap, profilesSnap, dailyQuota] =
-      await Promise.all([
-        db.collection('paymentOrders').limit(300).get(),
-        db.collection('userWallets').limit(300).get(),
-        db.collection('communityPosts').limit(300).get(),
-        db.collection('communityReports').limit(300).get(),
-        db.collection('recipes').limit(300).get(),
-        db.collection('userProfiles').limit(300).get(),
-        getDailyQuotaSnapshot(),
-      ]);
+    const kstToday = getKstDateKey();
+    const [
+      ordersSnap,
+      walletsSnap,
+      postsSnap,
+      reportsSnap,
+      recipesSnap,
+      profilesSnap,
+      dailyQuota,
+      coupangSummarySnap,
+      coupangTodaySnap,
+      coupangSettings,
+    ] = await Promise.all([
+      db.collection('paymentOrders').limit(300).get(),
+      db.collection('userWallets').limit(300).get(),
+      db.collection('communityPosts').limit(300).get(),
+      db.collection('communityReports').limit(300).get(),
+      db.collection('recipes').limit(300).get(),
+      db.collection('userProfiles').limit(300).get(),
+      getDailyQuotaSnapshot(),
+      db.collection('coupangStats').doc('summary').get(),
+      db.collection('coupangStats').doc(`daily_${kstToday}`).get(),
+      getCoupangSettings(),
+    ]);
 
     const orders = ordersSnap.docs.map((d) => d.data()).filter(Boolean);
     const doneOrders = orders.filter((o) => o.status === 'DONE');
@@ -2679,9 +2693,14 @@ app.get('/api/admin/overview', async (req, res) => {
     const wallets = walletsSnap.docs.map((d) => d.data()).filter(Boolean);
     const totalRemainingCredits = wallets.reduce((acc, w) => acc + Number(w.credits || 0), 0);
 
+    const coupangClicksTotal = Number(coupangSummarySnap.data()?.totalClicks || 0);
+    const coupangClicksToday = Number(coupangTodaySnap.data()?.clicks || 0);
+    const coupangActiveMode = getCoupangActiveMode(coupangSettings);
+
     res.json({
       adminEmail: authResult.user.email,
       isTossLive: IS_TOSS_LIVE,
+      coupangActiveMode,
       stats: {
         liveRevenueKrw,
         testRevenueKrw,
@@ -2694,6 +2713,8 @@ app.get('/api/admin/overview', async (req, res) => {
         totalProfiles: profilesSnap.size,
         openReportsCount,
         totalReportsCount: reports.length,
+        coupangClicksTotal,
+        coupangClicksToday,
       },
       dailyQuota,
     });
@@ -3026,6 +3047,460 @@ app.delete('/api/admin/recipes/:videoId', async (req, res) => {
   } catch (err) {
     console.error('DELETE /api/admin/recipes/:videoId error:', err);
     res.status(500).json({ message: '캐시 레시피 삭제에 실패했습니다.' });
+  }
+});
+
+// ============================================================================
+// COUPANG PARTNERS AFFILIATE ENGINE (Redirect, HMAC Deeplink API, Analytics)
+// ============================================================================
+const COUPANG_ALLOWED_HOSTS = new Set([
+  'link.coupang.com',
+  'www.coupang.com',
+  'coupang.com',
+  'm.coupang.com',
+  'coupa.ng',
+]);
+const COUPANG_DEEPLINK_PATH = '/v2/providers/affiliate_open_api/apis/openapi/v1/deeplink';
+const COUPANG_LINK_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const COUPANG_SETTINGS_CACHE_TTL_MS = 30 * 1000;
+
+let cachedCoupangSettings = null;
+let cachedCoupangSettingsAt = 0;
+
+function hasCoupangOpenApiKeys() {
+  return Boolean(
+    String(process.env.COUPANG_ACCESS_KEY || '').trim() &&
+      String(process.env.COUPANG_SECRET_KEY || '').trim()
+  );
+}
+
+function isSafeCoupangUrl(raw) {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 500) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' && COUPANG_ALLOWED_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeCoupangPartnerId(raw) {
+  const cleaned = String(raw || '').trim();
+  if (!cleaned) return '';
+  return /^[A-Za-z0-9_-]{3,32}$/.test(cleaned) ? cleaned : '';
+}
+
+function sanitizeCoupangSubId(raw) {
+  const cleaned = String(raw || '').trim();
+  if (!cleaned) return 'cookcut';
+  return /^[A-Za-z0-9_-]{1,32}$/.test(cleaned) ? cleaned : 'cookcut';
+}
+
+function normalizeCustomCoupangLinks(rawList) {
+  if (!Array.isArray(rawList)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of rawList) {
+    if (out.length >= 100) break;
+    const keyword = clampString(item?.keyword, 50, '');
+    const url = typeof item?.url === 'string' ? item.url.trim() : '';
+    if (!keyword || !isSafeCoupangUrl(url)) continue;
+    const keyLower = keyword.toLowerCase();
+    if (seen.has(keyLower)) continue;
+    seen.add(keyLower);
+    out.push({ keyword, url });
+  }
+  return out;
+}
+
+async function getCoupangSettings(forceRefresh = false) {
+  const now = Date.now();
+  if (!forceRefresh && cachedCoupangSettings && now - cachedCoupangSettingsAt < COUPANG_SETTINGS_CACHE_TTL_MS) {
+    return cachedCoupangSettings;
+  }
+
+  const envPartnerId = sanitizeCoupangPartnerId(process.env.COUPANG_PARTNER_ID);
+  const envSubId = sanitizeCoupangSubId(process.env.COUPANG_SUB_ID || 'cookcut');
+  let settings = {
+    partnerId: envPartnerId,
+    subId: envSubId,
+    fallbackUrl: '',
+    customLinks: [],
+    updatedAt: '',
+    updatedBy: '',
+  };
+
+  try {
+    const snap = await db.collection('coupangSettings').doc('config').get();
+    if (snap.exists) {
+      const data = snap.data() || {};
+      settings = {
+        partnerId:
+          typeof data.partnerId === 'string'
+            ? sanitizeCoupangPartnerId(data.partnerId)
+            : envPartnerId,
+        subId:
+          typeof data.subId === 'string' && data.subId.trim()
+            ? sanitizeCoupangSubId(data.subId)
+            : envSubId,
+        fallbackUrl: isSafeCoupangUrl(data.fallbackUrl) ? data.fallbackUrl.trim() : '',
+        customLinks: normalizeCustomCoupangLinks(data.customLinks),
+        updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : '',
+        updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : '',
+      };
+    }
+  } catch (err) {
+    console.warn('getCoupangSettings fallback to env:', err?.message || err);
+  }
+
+  cachedCoupangSettings = settings;
+  cachedCoupangSettingsAt = now;
+  return settings;
+}
+
+function getCoupangActiveMode(settings) {
+  if (hasCoupangOpenApiKeys()) return 'openapi';
+  if (settings?.partnerId) return 'lptag';
+  if (Array.isArray(settings?.customLinks) && settings.customLinks.length > 0) return 'custom';
+  if (settings?.fallbackUrl) return 'fallback';
+  return 'search';
+}
+
+function buildCoupangHmacAuthorization(method, urlPath, query, accessKey, secretKey) {
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const yy = String(now.getUTCFullYear()).slice(-2);
+  const datetime = `${yy}${pad(now.getUTCMonth() + 1)}${pad(now.getUTCDate())}T${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}${pad(now.getUTCSeconds())}Z`;
+  const message = `${datetime}${method}${urlPath}${query}`;
+  const signature = crypto.createHmac('sha256', secretKey).update(message).digest('hex');
+  return `CEA algorithm=HmacSHA256, access-key=${accessKey}, signed-date=${datetime}, signature=${signature}`;
+}
+
+async function createCoupangDeeplinkViaApi(targetUrl, subId) {
+  const accessKey = String(process.env.COUPANG_ACCESS_KEY || '').trim();
+  const secretKey = String(process.env.COUPANG_SECRET_KEY || '').trim();
+  if (!accessKey || !secretKey) return null;
+
+  const cleanSubId = sanitizeCoupangSubId(subId);
+  const cacheKey = crypto.createHash('sha256').update(`${cleanSubId}|${targetUrl}`).digest('hex');
+  const cacheRef = db.collection('coupangLinkCache').doc(cacheKey);
+
+  try {
+    const cachedSnap = await cacheRef.get();
+    if (cachedSnap.exists) {
+      const data = cachedSnap.data() || {};
+      const expiresAt = Number(data.expiresAt || 0);
+      if (expiresAt > Date.now() && isSafeCoupangUrl(data.shortenUrl)) {
+        return data.shortenUrl;
+      }
+    }
+  } catch {
+    // ignore cache read failures
+  }
+
+  try {
+    const authHeader = buildCoupangHmacAuthorization(
+      'POST',
+      COUPANG_DEEPLINK_PATH,
+      '',
+      accessKey,
+      secretKey
+    );
+    const resp = await fetch(`https://api-gateway.coupang.com${COUPANG_DEEPLINK_PATH}`, {
+      method: 'POST',
+      headers: {
+        Authorization: authHeader,
+        'Content-Type': 'application/json;charset=UTF-8',
+      },
+      body: JSON.stringify({
+        coupangUrls: [targetUrl],
+        subId: cleanSubId,
+      }),
+      signal: AbortSignal.timeout(3500),
+    });
+
+    if (!resp.ok) {
+      console.warn('Coupang Deeplink API non-OK:', resp.status);
+      return null;
+    }
+
+    const payload = await resp.json().catch(() => null);
+    const first = Array.isArray(payload?.data) ? payload.data[0] : null;
+    const candidate = first?.shortenUrl || first?.landingUrl || '';
+    if (!isSafeCoupangUrl(candidate)) return null;
+
+    cacheRef
+      .set({
+        targetUrl,
+        subId: cleanSubId,
+        shortenUrl: candidate,
+        createdAt: new Date().toISOString(),
+        expiresAt: Date.now() + COUPANG_LINK_CACHE_TTL_MS,
+      })
+      .catch(() => {});
+
+    return candidate;
+  } catch (err) {
+    console.warn('Coupang Deeplink API failed:', err?.message || err);
+    return null;
+  }
+}
+
+async function resolveCoupangRedirectTarget(query, settings) {
+  const normalizedQuery = clampString(query, 100, '');
+  const lowerQuery = normalizedQuery.toLowerCase();
+  const encoded = encodeURIComponent(normalizedQuery);
+  const baseSearchUrl = `https://www.coupang.com/np/search?q=${encoded}`;
+
+  // 1. Exact match in admin custom links
+  const customLinks = Array.isArray(settings?.customLinks) ? settings.customLinks : [];
+  const exactMatch = customLinks.find(
+    (item) => item.keyword.toLowerCase() === lowerQuery && isSafeCoupangUrl(item.url)
+  );
+  if (exactMatch) {
+    return { url: exactMatch.url, mode: 'custom_exact', matchedKeyword: exactMatch.keyword };
+  }
+
+  // 2. Longest substring match in admin custom links (e.g. "돼지고기 앞다리살" -> "돼지고기")
+  let bestPartial = null;
+  for (const item of customLinks) {
+    const kw = item.keyword.toLowerCase();
+    if (kw.length >= 2 && lowerQuery.includes(kw) && isSafeCoupangUrl(item.url)) {
+      if (!bestPartial || kw.length > bestPartial.keyword.length) {
+        bestPartial = item;
+      }
+    }
+  }
+  if (bestPartial) {
+    return { url: bestPartial.url, mode: 'custom_match', matchedKeyword: bestPartial.keyword };
+  }
+
+  // 3. Official Coupang Partners Open API Deeplink (when keys mounted via Secret Manager)
+  if (hasCoupangOpenApiKeys()) {
+    const deeplink = await createCoupangDeeplinkViaApi(baseSearchUrl, settings.subId);
+    if (deeplink) {
+      return { url: deeplink, mode: 'openapi', matchedKeyword: '' };
+    }
+  }
+
+  // 4. Partner ID (lptag) + subId tracked search URL (works immediately after signup!)
+  if (settings?.partnerId) {
+    const trackedUrl = `${baseSearchUrl}&lptag=${encodeURIComponent(settings.partnerId)}&subid=${encodeURIComponent(settings.subId || 'cookcut')}`;
+    return { url: trackedUrl, mode: 'lptag', matchedKeyword: '' };
+  }
+
+  // 5. Optional fallback affiliate URL configured in Admin
+  if (settings?.fallbackUrl && isSafeCoupangUrl(settings.fallbackUrl)) {
+    return { url: settings.fallbackUrl, mode: 'fallback', matchedKeyword: '' };
+  }
+
+  // 6. Clean Coupang search URL
+  return { url: baseSearchUrl, mode: 'search', matchedKeyword: '' };
+}
+
+function recordCoupangClick(query, recipeTitle, mode) {
+  const cleanQuery = clampString(query, 80, '');
+  if (!cleanQuery) return;
+  const cleanRecipe = clampString(recipeTitle, 80, '');
+  const kstDate = getKstDateKey();
+  const nowIso = new Date().toISOString();
+  const kwId = crypto.createHash('sha256').update(cleanQuery.toLowerCase()).digest('hex').slice(0, 24);
+
+  Promise.allSettled([
+    db
+      .collection('coupangStats')
+      .doc('summary')
+      .set(
+        {
+          totalClicks: FieldValue.increment(1),
+          lastClickedAt: nowIso,
+          lastQuery: cleanQuery,
+          lastMode: mode,
+        },
+        { merge: true }
+      ),
+    db
+      .collection('coupangStats')
+      .doc(`daily_${kstDate}`)
+      .set(
+        {
+          date: kstDate,
+          clicks: FieldValue.increment(1),
+          updatedAt: nowIso,
+        },
+        { merge: true }
+      ),
+    db
+      .collection('coupangKeywords')
+      .doc(kwId)
+      .set(
+        {
+          keyword: cleanQuery,
+          clicks: FieldValue.increment(1),
+          lastRecipe: cleanRecipe,
+          lastMode: mode,
+          updatedAt: nowIso,
+        },
+        { merge: true }
+      ),
+  ]).catch(() => {});
+}
+
+// Public Coupang affiliate redirect + click tracking endpoint
+app.get('/api/go/coupang', async (req, res) => {
+  const q = clampString(typeof req.query.q === 'string' ? req.query.q : '', 100, '');
+  const recipe = clampString(typeof req.query.recipe === 'string' ? req.query.recipe : '', 80, '');
+
+  if (!q) {
+    return res.redirect(302, 'https://www.coupang.com');
+  }
+
+  try {
+    const settings = await getCoupangSettings();
+    const resolved = await resolveCoupangRedirectTarget(q, settings);
+    recordCoupangClick(q, recipe, resolved.mode);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer-when-downgrade');
+    return res.redirect(302, resolved.url);
+  } catch (err) {
+    console.error('GET /api/go/coupang error:', err?.message || err);
+    return res.redirect(302, `https://www.coupang.com/np/search?q=${encodeURIComponent(q)}`);
+  }
+});
+
+// Admin: Get Coupang Partners settings + click analytics
+app.get('/api/admin/coupang', async (req, res) => {
+  const authResult = await verifyAdminUser(req);
+  if (!authResult.ok) {
+    return res.status(authResult.status).json({ code: authResult.code, message: authResult.message });
+  }
+
+  try {
+    const kstToday = getKstDateKey();
+    const [settings, summarySnap, todaySnap, keywordsSnap] = await Promise.all([
+      getCoupangSettings(true),
+      db.collection('coupangStats').doc('summary').get(),
+      db.collection('coupangStats').doc(`daily_${kstToday}`).get(),
+      db.collection('coupangKeywords').limit(150).get(),
+    ]);
+
+    const topKeywords = keywordsSnap.docs
+      .map((d) => d.data())
+      .filter((k) => k && k.keyword)
+      .sort((a, b) => Number(b.clicks || 0) - Number(a.clicks || 0))
+      .slice(0, 15)
+      .map((k) => ({
+        keyword: k.keyword,
+        clicks: Number(k.clicks || 0),
+        lastRecipe: k.lastRecipe || '',
+        lastMode: k.lastMode || '',
+        updatedAt: k.updatedAt || '',
+      }));
+
+    res.json({
+      settings,
+      hasApiKeys: hasCoupangOpenApiKeys(),
+      activeMode: getCoupangActiveMode(settings),
+      stats: {
+        totalClicks: Number(summarySnap.data()?.totalClicks || 0),
+        todayClicks: Number(todaySnap.data()?.clicks || 0),
+        lastClickedAt: summarySnap.data()?.lastClickedAt || '',
+        topKeywords,
+      },
+    });
+  } catch (err) {
+    console.error('GET /api/admin/coupang error:', err);
+    res.status(500).json({ message: '쿠팡 파트너스 설정을 불러오지 못했습니다.' });
+  }
+});
+
+// Admin: Save Coupang Partners settings live (no redeploy needed!)
+app.put('/api/admin/coupang', async (req, res) => {
+  const authResult = await verifyAdminUser(req);
+  if (!authResult.ok) {
+    return res.status(authResult.status).json({ code: authResult.code, message: authResult.message });
+  }
+
+  const rawPartnerId = typeof req.body?.partnerId === 'string' ? req.body.partnerId.trim() : '';
+  const rawSubId = typeof req.body?.subId === 'string' ? req.body.subId.trim() : 'cookcut';
+  const rawFallbackUrl = typeof req.body?.fallbackUrl === 'string' ? req.body.fallbackUrl.trim() : '';
+  const rawCustomLinks = Array.isArray(req.body?.customLinks) ? req.body.customLinks : [];
+
+  if (rawPartnerId && !/^[A-Za-z0-9_-]{3,32}$/.test(rawPartnerId)) {
+    return res.status(400).json({
+      message: '파트너스 ID(lptag)는 영문·숫자 3~32자 형식이어야 합니다. (예: AF1234567)',
+    });
+  }
+  if (rawSubId && !/^[A-Za-z0-9_-]{1,32}$/.test(rawSubId)) {
+    return res.status(400).json({
+      message: '채널 ID(subId)는 영문·숫자·하이픈(-) 1~32자만 사용할 수 있습니다.',
+    });
+  }
+  if (rawFallbackUrl && !isSafeCoupangUrl(rawFallbackUrl)) {
+    return res.status(400).json({
+      message: '기본 제휴 링크는 https://link.coupang.com/ 또는 https://www.coupang.com/ 주소만 입력할 수 있습니다.',
+    });
+  }
+
+  for (const item of rawCustomLinks) {
+    const kw = typeof item?.keyword === 'string' ? item.keyword.trim() : '';
+    const u = typeof item?.url === 'string' ? item.url.trim() : '';
+    if (!kw && !u) continue;
+    if (!kw || !isSafeCoupangUrl(u)) {
+      return res.status(400).json({
+        message: `커스텀 링크 "${kw || '(빈 키워드)'}"의 주소가 올바른 쿠팡 링크(https://link.coupang.com/...)가 아닙니다.`,
+      });
+    }
+  }
+
+  const nextSettings = {
+    partnerId: rawPartnerId,
+    subId: rawSubId || 'cookcut',
+    fallbackUrl: rawFallbackUrl,
+    customLinks: normalizeCustomCoupangLinks(rawCustomLinks),
+    updatedAt: new Date().toISOString(),
+    updatedBy: authResult.user.email || authResult.user.uid,
+  };
+
+  try {
+    await db.collection('coupangSettings').doc('config').set(nextSettings);
+    cachedCoupangSettings = nextSettings;
+    cachedCoupangSettingsAt = Date.now();
+
+    await writeAdminAuditLog(authResult.user.email || authResult.user.uid, 'UPDATE_COUPANG_SETTINGS', 'config', {
+      hasPartnerId: Boolean(nextSettings.partnerId),
+      subId: nextSettings.subId,
+      customLinksCount: nextSettings.customLinks.length,
+    });
+
+    res.json({
+      ok: true,
+      settings: nextSettings,
+      hasApiKeys: hasCoupangOpenApiKeys(),
+      activeMode: getCoupangActiveMode(nextSettings),
+    });
+  } catch (err) {
+    console.error('PUT /api/admin/coupang error:', err);
+    res.status(500).json({ message: '쿠팡 파트너스 설정 저장에 실패했습니다.' });
+  }
+});
+
+// Admin: Dry-run test how any ingredient keyword resolves right now
+app.post('/api/admin/coupang/test', async (req, res) => {
+  const authResult = await verifyAdminUser(req);
+  if (!authResult.ok) {
+    return res.status(authResult.status).json({ code: authResult.code, message: authResult.message });
+  }
+  const q = clampString(req.body?.query, 100, '돼지고기');
+  try {
+    const settings = await getCoupangSettings(true);
+    const resolved = await resolveCoupangRedirectTarget(q, settings);
+    res.json({ query: q, ...resolved });
+  } catch (err) {
+    console.error('POST /api/admin/coupang/test error:', err);
+    res.status(500).json({ message: '링크 테스트 중 오류가 발생했습니다.' });
   }
 });
 

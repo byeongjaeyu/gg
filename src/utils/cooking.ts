@@ -189,14 +189,14 @@ export function formatTimerLabel(seconds: number): string {
   return rem > 0 ? `${mins}분 ${rem}초` : `${mins}분`;
 }
 
-export function buildCoupangSearchUrl(query: string): string {
-  const encoded = encodeURIComponent(query.trim());
-  const baseUrl = `https://www.coupang.com/np/search?q=${encoded}`;
-  const partnerPrefix = import.meta.env.VITE_COUPANG_PARTNER_PREFIX as string | undefined;
-  if (partnerPrefix && partnerPrefix.trim().length > 0) {
-    return `${partnerPrefix.trim()}${encodeURIComponent(baseUrl)}`;
+export function buildCoupangSearchUrl(query: string, recipeTitle?: string): string {
+  const cleanQuery = query.trim();
+  if (!cleanQuery) return 'https://www.coupang.com';
+  const params = new URLSearchParams({ q: cleanQuery });
+  if (recipeTitle && recipeTitle.trim()) {
+    params.set('recipe', recipeTitle.trim().slice(0, 80));
   }
-  return baseUrl;
+  return `/api/go/coupang?${params.toString()}`;
 }
 
 export function playTimerDoneChime(): void {

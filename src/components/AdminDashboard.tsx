@@ -9,14 +9,19 @@ import {
   Database,
   ExternalLink,
   Flag,
+  Link2,
   Loader2,
   Lock,
   LogIn,
   MessageSquareText,
+  Plus,
   RefreshCw,
+  Save,
   Search,
   ShieldAlert,
   ShieldCheck,
+  ShoppingCart,
+  Sparkles,
   Trash2,
   XCircle,
 } from 'lucide-react';
@@ -25,6 +30,7 @@ import { formatRelativeKo } from '../utils/community';
 interface AdminOverview {
   adminEmail: string;
   isTossLive: boolean;
+  coupangActiveMode?: 'openapi' | 'lptag' | 'custom' | 'fallback' | 'search';
   stats: {
     liveRevenueKrw: number;
     testRevenueKrw: number;
@@ -37,6 +43,8 @@ interface AdminOverview {
     totalProfiles: number;
     openReportsCount: number;
     totalReportsCount: number;
+    coupangClicksTotal?: number;
+    coupangClicksToday?: number;
   };
   dailyQuota: {
     date: string;
@@ -44,6 +52,38 @@ interface AdminOverview {
     limit: number;
     remaining: number;
     perUserLimit: number;
+  };
+}
+
+interface CoupangCustomLink {
+  keyword: string;
+  url: string;
+}
+
+interface CoupangTopKeyword {
+  keyword: string;
+  clicks: number;
+  lastRecipe: string;
+  lastMode: string;
+  updatedAt: string;
+}
+
+interface AdminCoupangData {
+  settings: {
+    partnerId: string;
+    subId: string;
+    fallbackUrl: string;
+    customLinks: CoupangCustomLink[];
+    updatedAt: string;
+    updatedBy: string;
+  };
+  hasApiKeys: boolean;
+  activeMode: 'openapi' | 'lptag' | 'custom' | 'fallback' | 'search';
+  stats: {
+    totalClicks: number;
+    todayClicks: number;
+    lastClickedAt: string;
+    topKeywords: CoupangTopKeyword[];
   };
 }
 
@@ -117,7 +157,17 @@ interface AdminCachedRecipeItem {
   createdAt: string;
 }
 
-type AdminTab = 'reports' | 'posts' | 'payments' | 'recipes';
+type AdminTab = 'reports' | 'posts' | 'payments' | 'coupang' | 'recipes';
+
+const COUPANG_MODE_LABELS: Record<string, string> = {
+  openapi: 'Open API 자동 딥링크',
+  lptag: '파트너스 ID (lptag) 연동',
+  custom: '커스텀 제휴 링크 연동',
+  custom_exact: '커스텀 정확 매칭',
+  custom_match: '커스텀 키워드 매칭',
+  fallback: '기본 제휴 링크 폴백',
+  search: '기본 검색 (미설정)',
+};
 
 interface AdminDashboardProps {
   user: User | null;
@@ -154,6 +204,21 @@ export function AdminDashboard({
   const [orderStatusFilter, setOrderStatusFilter] = useState<'ALL' | 'DONE' | 'FAILED' | 'PENDING'>('ALL');
 
   const [cachedRecipes, setCachedRecipes] = useState<AdminCachedRecipeItem[]>([]);
+  const [coupangData, setCoupangData] = useState<AdminCoupangData | null>(null);
+  const [cpPartnerId, setCpPartnerId] = useState<string>('');
+  const [cpSubId, setCpSubId] = useState<string>('cookcut');
+  const [cpFallbackUrl, setCpFallbackUrl] = useState<string>('');
+  const [cpCustomLinks, setCpCustomLinks] = useState<CoupangCustomLink[]>([]);
+  const [cpSaving, setCpSaving] = useState<boolean>(false);
+  const [cpTestQuery, setCpTestQuery] = useState<string>('돼지고기');
+  const [cpTestResult, setCpTestResult] = useState<{
+    query: string;
+    url: string;
+    mode: string;
+    matchedKeyword?: string;
+  } | null>(null);
+  const [cpTesting, setCpTesting] = useState<boolean>(false);
+
   const [busyId, setBusyId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -199,18 +264,20 @@ export function AdminDashboard({
       }
       setOverview(ovData as AdminOverview);
 
-      const [repRes, postRes, payRes, recRes] = await Promise.all([
+      const [repRes, postRes, payRes, recRes, cpRes] = await Promise.all([
         authedFetch('/api/admin/reports'),
         authedFetch('/api/admin/posts'),
         authedFetch('/api/admin/payments'),
         authedFetch('/api/admin/recipes'),
+        authedFetch('/api/admin/coupang'),
       ]);
 
-      const [repData, postData, payData, recData] = await Promise.all([
+      const [repData, postData, payData, recData, cpJson] = await Promise.all([
         repRes.json().catch(() => ({})),
         postRes.json().catch(() => ({})),
         payRes.json().catch(() => ({})),
         recRes.json().catch(() => ({})),
+        cpRes.json().catch(() => ({})),
       ]);
 
       setReports(Array.isArray(repData.reports) ? repData.reports : []);
@@ -218,6 +285,14 @@ export function AdminDashboard({
       setOrders(Array.isArray(payData.orders) ? payData.orders : []);
       setWallets(Array.isArray(payData.wallets) ? payData.wallets : []);
       setCachedRecipes(Array.isArray(recData.recipes) ? recData.recipes : []);
+      if (cpRes.ok && cpJson?.settings) {
+        const typed = cpJson as AdminCoupangData;
+        setCoupangData(typed);
+        setCpPartnerId(typed.settings.partnerId || '');
+        setCpSubId(typed.settings.subId || 'cookcut');
+        setCpFallbackUrl(typed.settings.fallbackUrl || '');
+        setCpCustomLinks(Array.isArray(typed.settings.customLinks) ? typed.settings.customLinks : []);
+      }
     } catch {
       setError('네트워크 오류가 발생했습니다.');
     } finally {
@@ -229,6 +304,69 @@ export function AdminDashboard({
     if (!authReady) return;
     void loadAll();
   }, [authReady, loadAll]);
+
+  const handleSaveCoupangSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCpSaving(true);
+    try {
+      const cleanedLinks = cpCustomLinks
+        .map((row) => ({ keyword: row.keyword.trim(), url: row.url.trim() }))
+        .filter((row) => row.keyword || row.url);
+
+      const res = await authedFetch('/api/admin/coupang', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          partnerId: cpPartnerId.trim(),
+          subId: cpSubId.trim() || 'cookcut',
+          fallbackUrl: cpFallbackUrl.trim(),
+          customLinks: cleanedLinks,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setToast('쿠팡 파트너스 설정이 즉시 반영되었습니다!');
+        setCpTestResult(null);
+        await loadAll();
+      } else {
+        setToast(data.message || '쿠팡 설정 저장에 실패했습니다.');
+      }
+    } finally {
+      setCpSaving(false);
+    }
+  };
+
+  const handleTestCoupangLink = async () => {
+    const q = cpTestQuery.trim() || '돼지고기';
+    setCpTesting(true);
+    try {
+      const res = await authedFetch('/api/admin/coupang/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: q }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setCpTestResult(data);
+      } else {
+        setToast(data.message || '링크 테스트에 실패했습니다.');
+      }
+    } finally {
+      setCpTesting(false);
+    }
+  };
+
+  const handleQuickAddCustomKeyword = (keyword: string) => {
+    const exists = cpCustomLinks.some(
+      (item) => item.keyword.trim().toLowerCase() === keyword.trim().toLowerCase()
+    );
+    if (exists) {
+      setToast(`"${keyword}" 항목이 이미 커스텀 링크 목록에 있습니다.`);
+      return;
+    }
+    setCpCustomLinks((prev) => [{ keyword, url: '' }, ...prev]);
+    setToast(`"${keyword}" 추가됨 — 쿠팡 단축 링크를 붙여넣고 저장하세요.`);
+  };
 
   const handleReportAction = async (
     reportId: string,
@@ -427,6 +565,22 @@ export function AdminDashboard({
                 {overview.isTossLive ? 'LIVE 결제' : 'TEST 결제'}
               </span>
             )}
+            {overview && (
+              <button
+                type="button"
+                className={`admin-mode-pill clickable ${
+                  overview.coupangActiveMode && overview.coupangActiveMode !== 'search'
+                    ? 'live'
+                    : 'warn'
+                }`}
+                onClick={() => setActiveTab('coupang')}
+                title="쿠팡 파트너스 설정 열기"
+              >
+                {overview.coupangActiveMode && overview.coupangActiveMode !== 'search'
+                  ? '쿠팡 수익 ON'
+                  : '쿠팡 미설정'}
+              </button>
+            )}
           </div>
 
           <div className="admin-header-actions">
@@ -475,6 +629,26 @@ export function AdminDashboard({
           </div>
 
           <div
+            className="admin-kpi-card is-clickable"
+            onClick={() => setActiveTab('coupang')}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') setActiveTab('coupang');
+            }}
+          >
+            <div className="admin-kpi-top">
+              <span>쿠팡 파트너스 클릭</span>
+              <ShoppingCart size={16} />
+            </div>
+            <strong>{(stats?.coupangClicksTotal ?? 0).toLocaleString('ko-KR')}회</strong>
+            <small>
+              오늘 {stats?.coupangClicksToday ?? 0}회 ·{' '}
+              {COUPANG_MODE_LABELS[overview?.coupangActiveMode || 'search']}
+            </small>
+          </div>
+
+          <div
             className={`admin-kpi-card ${(stats?.openReportsCount ?? 0) > 0 ? 'has-alert' : ''}`}
           >
             <div className="admin-kpi-top">
@@ -482,16 +656,9 @@ export function AdminDashboard({
               <AlertTriangle size={16} />
             </div>
             <strong>{stats?.openReportsCount ?? 0}건</strong>
-            <small>전체 누적 신고 {stats?.totalReportsCount ?? 0}건</small>
-          </div>
-
-          <div className="admin-kpi-card">
-            <div className="admin-kpi-top">
-              <span>커뮤니티 게시판</span>
-              <MessageSquareText size={16} />
-            </div>
-            <strong>{stats?.totalCommunityPosts ?? 0}개</strong>
-            <small>셰프 프로필 {stats?.totalProfiles ?? 0}명 · AI 캐시 {stats?.totalCachedRecipes ?? 0}편</small>
+            <small>
+              게시글 {stats?.totalCommunityPosts ?? 0}개 · 셰프 {stats?.totalProfiles ?? 0}명
+            </small>
           </div>
 
           <div className="admin-kpi-card">
@@ -510,6 +677,15 @@ export function AdminDashboard({
 
         {/* Admin Section Tabs */}
         <nav className="admin-tabs" aria-label="관리자 메뉴">
+          <button
+            type="button"
+            className={`admin-tab-btn ${activeTab === 'coupang' ? 'is-active' : ''}`}
+            onClick={() => setActiveTab('coupang')}
+          >
+            <ShoppingCart size={15} />
+            <span>쿠팡 파트너스</span>
+            <span className="admin-tab-count-pill">{stats?.coupangClicksTotal ?? 0}</span>
+          </button>
           <button
             type="button"
             className={`admin-tab-btn ${activeTab === 'reports' ? 'is-active' : ''}`}
@@ -936,7 +1112,308 @@ export function AdminDashboard({
               </div>
             )}
 
-            {/* TAB 4: AI CACHED RECIPES */}
+            {/* TAB 4: COUPANG PARTNERS MONETIZATION */}
+            {activeTab === 'coupang' && (
+              <div className="admin-payments-stack">
+                <section className="admin-panel">
+                  <div className="admin-panel-head">
+                    <div>
+                      <h2>쿠팡 파트너스 수익 링크 설정</h2>
+                      <p className="admin-panel-sub">
+                        저장 즉시 모든 레시피의 [담기] 버튼(`/api/go/coupang`)에 실시간 반영됩니다. (재배포 불필요)
+                      </p>
+                    </div>
+                    <span
+                      className={`admin-status-pill ${
+                        coupangData?.activeMode && coupangData.activeMode !== 'search'
+                          ? 'resolved'
+                          : 'open'
+                      }`}
+                    >
+                      {COUPANG_MODE_LABELS[coupangData?.activeMode || 'search']}
+                    </span>
+                  </div>
+
+                  <div className="admin-cp-status-row">
+                    <div className="admin-cp-stat">
+                      <span>오늘 클릭</span>
+                      <strong>{(coupangData?.stats.todayClicks ?? 0).toLocaleString('ko-KR')}회</strong>
+                    </div>
+                    <div className="admin-cp-stat">
+                      <span>누적 클릭</span>
+                      <strong>{(coupangData?.stats.totalClicks ?? 0).toLocaleString('ko-KR')}회</strong>
+                    </div>
+                    <div className="admin-cp-stat">
+                      <span>공식 Open API 키</span>
+                      <strong>{coupangData?.hasApiKeys ? 'Secret 연결됨 (자동)' : '미연결 (15만원 달성 후)'}</strong>
+                    </div>
+                  </div>
+
+                  <form className="admin-cp-form" onSubmit={handleSaveCoupangSettings}>
+                    <div className="admin-cp-grid">
+                      <label className="admin-cp-field">
+                        <span>파트너스 ID (lptag)</span>
+                        <input
+                          type="text"
+                          value={cpPartnerId}
+                          onChange={(e) => setCpPartnerId(e.target.value)}
+                          placeholder="예: AF1234567"
+                          maxLength={32}
+                        />
+                        <small>
+                          쿠팡 파트너스 가입 후 내 링크에 나오는 <code>AF...</code> ID를 넣으면 모든 재료 검색 링크에 수익 추적이 붙습니다.
+                        </small>
+                      </label>
+
+                      <label className="admin-cp-field">
+                        <span>채널 ID (subId)</span>
+                        <input
+                          type="text"
+                          value={cpSubId}
+                          onChange={(e) => setCpSubId(e.target.value)}
+                          placeholder="cookcut"
+                          maxLength={32}
+                        />
+                        <small>쿠팡 파트너스 리포트에서 쿡컷 유입을 구분할 태그입니다.</small>
+                      </label>
+                    </div>
+
+                    <label className="admin-cp-field">
+                      <span>기본 제휴 링크 폴백 (선택 사항)</span>
+                      <input
+                        type="url"
+                        value={cpFallbackUrl}
+                        onChange={(e) => setCpFallbackUrl(e.target.value)}
+                        placeholder="https://link.coupang.com/a/..."
+                        maxLength={500}
+                      />
+                      <small>
+                        파트너스 ID나 커스텀 링크가 없을 때 대신 이동할 쿠팡 파트너스 링크입니다. (비워두면 일반 검색)
+                      </small>
+                    </label>
+
+                    <div className="admin-cp-custom-block">
+                      <div className="admin-cp-custom-head">
+                        <div>
+                          <strong>인기 재료별 커스텀 수익 링크 ({cpCustomLinks.length}/100)</strong>
+                          <small>
+                            Open API 승인 전에도 자주 클릭되는 재료(돼지고기, 진간장, 굴소스 등)에 쿠팡 파트너스 단축 링크를 직접 연결할 수 있어요.
+                          </small>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-secondary compact"
+                          onClick={() =>
+                            setCpCustomLinks((prev) => [...prev, { keyword: '', url: '' }])
+                          }
+                          disabled={cpCustomLinks.length >= 100}
+                        >
+                          <Plus size={14} /> 링크 추가
+                        </button>
+                      </div>
+
+                      {cpCustomLinks.length === 0 ? (
+                        <div className="admin-cp-empty-note">
+                          등록된 커스텀 재료 링크가 없습니다. 아래 인기 클릭 재료나 <strong>링크 추가</strong> 버튼으로 추가해 보세요.
+                        </div>
+                      ) : (
+                        <div className="admin-cp-link-list">
+                          {cpCustomLinks.map((row, idx) => (
+                            <div key={idx} className="admin-cp-link-row">
+                              <input
+                                type="text"
+                                className="admin-cp-kw-input"
+                                value={row.keyword}
+                                onChange={(e) =>
+                                  setCpCustomLinks((prev) =>
+                                    prev.map((item, i) =>
+                                      i === idx ? { ...item, keyword: e.target.value } : item
+                                    )
+                                  )
+                                }
+                                placeholder="재료 키워드 (예: 돼지고기)"
+                                maxLength={50}
+                              />
+                              <input
+                                type="url"
+                                className="admin-cp-url-input"
+                                value={row.url}
+                                onChange={(e) =>
+                                  setCpCustomLinks((prev) =>
+                                    prev.map((item, i) =>
+                                      i === idx ? { ...item, url: e.target.value } : item
+                                    )
+                                  )
+                                }
+                                placeholder="https://link.coupang.com/a/..."
+                                maxLength={500}
+                              />
+                              <button
+                                type="button"
+                                className="btn btn-ghost compact danger-text"
+                                onClick={() =>
+                                  setCpCustomLinks((prev) => prev.filter((_, i) => i !== idx))
+                                }
+                                aria-label="링크 삭제"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="admin-cp-form-footer">
+                      <span className="admin-muted">
+                        {coupangData?.settings.updatedAt
+                          ? `마지막 수정: ${formatRelativeKo(coupangData.settings.updatedAt)} (${coupangData.settings.updatedBy || '관리자'})`
+                          : '아직 저장된 설정이 없습니다.'}
+                      </span>
+                      <button type="submit" className="btn btn-primary" disabled={cpSaving}>
+                        {cpSaving ? <Loader2 size={15} className="spin" /> : <Save size={15} />}
+                        {cpSaving ? '저장 중...' : '쿠팡 설정 저장'}
+                      </button>
+                    </div>
+                  </form>
+                </section>
+
+                {/* Live Redirect Tester */}
+                <section className="admin-panel">
+                  <div className="admin-panel-head">
+                    <h2>
+                      <Link2 size={16} style={{ verticalAlign: 'text-bottom', marginRight: 6 }} />
+                      실시간 링크 변환 테스트
+                    </h2>
+                  </div>
+                  <div className="admin-cp-test-row">
+                    <input
+                      type="text"
+                      value={cpTestQuery}
+                      onChange={(e) => setCpTestQuery(e.target.value)}
+                      placeholder="테스트할 재료명 입력 (예: 돼지고기, 진간장)"
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-dark compact"
+                      onClick={() => void handleTestCoupangLink()}
+                      disabled={cpTesting}
+                    >
+                      {cpTesting ? <Loader2 size={14} className="spin" /> : <Sparkles size={14} />}
+                      이동 URL 확인
+                    </button>
+                  </div>
+                  {cpTestResult && (
+                    <div className="admin-cp-test-result">
+                      <div className="admin-badges-row">
+                        <span className="admin-status-pill resolved">
+                          {COUPANG_MODE_LABELS[cpTestResult.mode] || cpTestResult.mode}
+                        </span>
+                        {cpTestResult.matchedKeyword && (
+                          <span className="admin-type-pill">매칭: {cpTestResult.matchedKeyword}</span>
+                        )}
+                      </div>
+                      <a
+                        href={cpTestResult.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="admin-cp-preview-url"
+                      >
+                        {cpTestResult.url} <ExternalLink size={12} />
+                      </a>
+                    </div>
+                  )}
+                </section>
+
+                {/* Top Clicked Keywords */}
+                <section className="admin-panel">
+                  <div className="admin-panel-head">
+                    <h2>인기 클릭 재료 TOP {coupangData?.stats.topKeywords.length ?? 0}</h2>
+                  </div>
+
+                  {!coupangData || coupangData.stats.topKeywords.length === 0 ? (
+                    <div className="community-empty-box">
+                      <ShoppingCart size={28} />
+                      <h3>아직 재료 클릭 기록이 없습니다</h3>
+                      <p>사용자가 레시피에서 [담기] 버튼을 누르면 인기 재료 순위가 자동으로 집계됩니다.</p>
+                    </div>
+                  ) : (
+                    <div className="admin-table-wrap">
+                      <table className="admin-table">
+                        <thead>
+                          <tr>
+                            <th>순위</th>
+                            <th>재료 키워드</th>
+                            <th>클릭 수</th>
+                            <th>최근 레시피</th>
+                            <th>적용 모드</th>
+                            <th>관리</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {coupangData.stats.topKeywords.map((kw, idx) => (
+                            <tr key={kw.keyword}>
+                              <td className="admin-nowrap">
+                                <strong>#{idx + 1}</strong>
+                              </td>
+                              <td>
+                                <strong>{kw.keyword}</strong>
+                              </td>
+                              <td className="admin-nowrap">
+                                <strong>{kw.clicks.toLocaleString('ko-KR')}회</strong>
+                              </td>
+                              <td>{kw.lastRecipe || '-'}</td>
+                              <td className="admin-nowrap">
+                                <span className="admin-type-pill">
+                                  {COUPANG_MODE_LABELS[kw.lastMode] || kw.lastMode || '-'}
+                                </span>
+                              </td>
+                              <td className="admin-nowrap">
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost compact"
+                                  onClick={() => handleQuickAddCustomKeyword(kw.keyword)}
+                                >
+                                  <Plus size={12} /> 링크 지정
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </section>
+
+                {/* 3-Step Setup Guide */}
+                <section className="admin-panel admin-cp-guide">
+                  <h2>쿠팡 파트너스 3단계 수익화 가이드</h2>
+                  <ol className="admin-cp-guide-list">
+                    <li>
+                      <strong>가입 및 채널 등록:</strong>{' '}
+                      <a
+                        href="https://partners.coupang.com"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        partners.coupang.com
+                      </a>
+                      에서 가입하고 웹사이트 주소에 <code>https://cook.heesoo.online</code>을 등록하세요.
+                    </li>
+                    <li>
+                      <strong>즉시 수익 시작 (현재):</strong> 가입 직후 받은 <code>AF...</code> ID를 위{' '}
+                      <strong>파트너스 ID (lptag)</strong> 칸에 저장하고, 많이 클릭되는 재료는 쿠팡 파트너스 단축 링크를 커스텀 링크에 등록하세요. (공정위 문구는 이미 모든 레시피 화면에 자동 표시됩니다!)
+                    </li>
+                    <li>
+                      <strong>Open API 자동 전환 (누적 매출 15만 원 달성 후):</strong> 최종 승인 후 발급되는{' '}
+                      <code>COUPANG_ACCESS_KEY</code>, <code>COUPANG_SECRET_KEY</code>를 Cloud Secret Manager에 연결하면 모든 재료 링크가 공식 HMAC-SHA256 단축 딥링크로 자동 변환·캐싱됩니다.
+                    </li>
+                  </ol>
+                </section>
+              </div>
+            )}
+
+            {/* TAB 5: AI CACHED RECIPES */}
             {activeTab === 'recipes' && (
               <section className="admin-panel">
                 <div className="admin-panel-head">
