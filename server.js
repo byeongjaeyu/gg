@@ -1,8 +1,12 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import multer from 'multer';
+import ffmpegStaticPath from 'ffmpeg-static';
 import { initializeApp, getApps } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
@@ -4137,6 +4141,192 @@ Return ONLY valid JSON matching this exact schema:
     console.error('POST /api/shorts/flow-prompts error:', err?.message || err);
     return res.status(500).json({ message: '프롬프트 생성 중 오류가 발생했습니다.' });
   }
+});
+
+// Admin-Only 1-Click Flow MP4 Auto-Finisher (overlays 3 timed captions + last-3s CTA badge, preserves ASMR audio)
+const shortsComposeUpload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, os.tmpdir()),
+    filename: (_req, file, cb) => {
+      const ext = file.fieldname === 'video' ? '.mp4' : '.png';
+      cb(null, `cookcut_compose_${Date.now()}_${crypto.randomBytes(4).toString('hex')}_${file.fieldname}${ext}`);
+    },
+  }),
+  limits: {
+    fileSize: 30 * 1024 * 1024, // 30MB max (safe under Cloud Run 32MB HTTP/1.1 cap)
+    files: 6,
+  },
+});
+
+function runFfmpegAsync(bin, args, timeoutMs = 90000) {
+  return new Promise((resolve, reject) => {
+    execFile(bin, args, { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 }, (err, _stdout, stderr) => {
+      if (err) {
+        return reject(new Error(stderr ? String(stderr).slice(-600) : err.message));
+      }
+      return resolve();
+    });
+  });
+}
+
+function probeVideoDurationSec(bin, videoPath) {
+  return new Promise((resolve) => {
+    execFile(bin, ['-i', videoPath], { timeout: 10000 }, (_err, _stdout, stderr) => {
+      const match = String(stderr || '').match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
+      if (match) {
+        const sec = Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]);
+        if (Number.isFinite(sec) && sec > 0.5) return resolve(sec);
+      }
+      resolve(10);
+    });
+  });
+}
+
+app.post('/api/admin/shorts/compose', async (req, res) => {
+  // Verify admin BEFORE accepting multipart files to prevent unauthenticated uploads
+  const authResult = await verifyAdminUser(req);
+  if (!authResult.ok) {
+    return res.status(authResult.status).json({ code: authResult.code, message: authResult.message });
+  }
+
+  const uploadFields = shortsComposeUpload.fields([
+    { name: 'video', maxCount: 1 },
+    { name: 'cap1', maxCount: 1 },
+    { name: 'cap2', maxCount: 1 },
+    { name: 'cap3', maxCount: 1 },
+    { name: 'badge', maxCount: 1 },
+  ]);
+
+  uploadFields(req, res, async (uploadErr) => {
+    if (uploadErr) {
+      const isSize = uploadErr?.code === 'LIMIT_FILE_SIZE';
+      return res.status(400).json({
+        message: isSize
+          ? '영상 파일은 최대 30MB까지 업로드할 수 있습니다.'
+          : '파일 업로드 처리 중 오류가 발생했습니다.',
+      });
+    }
+
+    const files = req.files || {};
+    const videoFile = Array.isArray(files.video) ? files.video[0] : null;
+    const cap1File = Array.isArray(files.cap1) ? files.cap1[0] : null;
+    const cap2File = Array.isArray(files.cap2) ? files.cap2[0] : null;
+    const cap3File = Array.isArray(files.cap3) ? files.cap3[0] : null;
+    const badgeFile = Array.isArray(files.badge) ? files.badge[0] : null;
+
+    const tempPaths = [videoFile, cap1File, cap2File, cap3File, badgeFile]
+      .filter(Boolean)
+      .map((f) => f.path);
+
+    const outPath = path.join(
+      os.tmpdir(),
+      `cookcut_short_out_${Date.now()}_${crypto.randomBytes(4).toString('hex')}.mp4`
+    );
+    tempPaths.push(outPath);
+
+    const cleanupTemps = () => {
+      for (const p of tempPaths) {
+        fs.promises.unlink(p).catch(() => {});
+      }
+    };
+
+    if (!videoFile) {
+      cleanupTemps();
+      return res.status(400).json({ message: '합성할 원본 MP4 영상을 먼저 선택해 주세요.' });
+    }
+
+    const ffmpegBin = ffmpegStaticPath || 'ffmpeg';
+
+    try {
+      const rawDur = Number(req.body?.duration);
+      const detectedDur =
+        Number.isFinite(rawDur) && rawDur >= 1.5 && rawDur <= 65
+          ? rawDur
+          : await probeVideoDurationSec(ffmpegBin, videoFile.path);
+      const duration = Math.max(2, Math.min(65, detectedDur));
+
+      const rawBadgeSec = Number(req.body?.badgeSeconds);
+      const badgeSec = Number.isFinite(rawBadgeSec)
+        ? Math.max(1, Math.min(duration, rawBadgeSec))
+        : Math.min(3.2, duration * 0.35);
+
+      const t1 = Number((duration / 3).toFixed(2));
+      const t2 = Number(((duration * 2) / 3).toFixed(2));
+      const tEnd = Number(duration.toFixed(2));
+      const badgeStart = Number(Math.max(0, duration - badgeSec).toFixed(2));
+
+      const args = ['-y', '-i', videoFile.path];
+      const overlays = [];
+
+      const pushOverlay = (fileObj, start, end) => {
+        if (!fileObj) return;
+        const inputIdx = overlays.length + 1;
+        args.push('-i', fileObj.path);
+        overlays.push({ inputIdx, start, end });
+      };
+
+      pushOverlay(cap1File, 0, t1);
+      pushOverlay(cap2File, t1, t2);
+      pushOverlay(cap3File, t2, tEnd);
+      pushOverlay(badgeFile, badgeStart, tEnd);
+
+      const filterParts = [
+        '[0:v]scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,setsar=1[v0]',
+      ];
+
+      let lastLabel = 'v0';
+      overlays.forEach((ov, i) => {
+        const nextLabel = `v${i + 1}`;
+        filterParts.push(
+          `[${lastLabel}][${ov.inputIdx}:v]overlay=0:0:enable='between(t,${ov.start},${ov.end})'[${nextLabel}]`
+        );
+        lastLabel = nextLabel;
+      });
+
+      args.push(
+        '-filter_complex',
+        filterParts.join(';'),
+        '-map',
+        `[${lastLabel}]`,
+        '-map',
+        '0:a?',
+        '-c:v',
+        'libx264',
+        '-preset',
+        'veryfast',
+        '-crf',
+        '21',
+        '-pix_fmt',
+        'yuv420p',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '128k',
+        '-movflags',
+        '+faststart',
+        outPath
+      );
+
+      await runFfmpegAsync(ffmpegBin, args, 90000);
+
+      const outBuffer = await fs.promises.readFile(outPath);
+      const safeStem = clampString(req.body?.filename, 40, 'cookcut_short')
+        .replace(/[^a-zA-Z0-9_-]+/g, '_')
+        .replace(/^_+|_+$/g, '') || 'cookcut_short';
+
+      res.setHeader('Content-Type', 'video/mp4');
+      res.setHeader('Content-Disposition', `attachment; filename="${safeStem}.mp4"`);
+      res.setHeader('Cache-Control', 'no-store');
+      cleanupTemps();
+      return res.send(outBuffer);
+    } catch (err) {
+      cleanupTemps();
+      console.error('POST /api/admin/shorts/compose error:', err?.message || err);
+      return res.status(500).json({
+        message: 'MP4 자막·배지 합성에 실패했습니다. 영상 형식을 확인해 주세요.',
+      });
+    }
+  });
 });
 
 // Dynamic XML Sitemap (auto-includes all public community posts & cached YouTube recipes)

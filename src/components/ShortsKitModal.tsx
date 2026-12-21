@@ -10,7 +10,10 @@ import {
   Image as ImageIcon,
   Loader2,
   MessageSquare,
+  Play,
+  Scissors,
   Sparkles,
+  Upload,
   Video,
   Wand2,
   X,
@@ -24,7 +27,7 @@ interface ShortsKitModalProps {
   onClose: () => void;
 }
 
-type KitTab = 'script' | 'caption' | 'card' | 'flow';
+type KitTab = 'flow' | 'compose' | 'caption' | 'script' | 'card';
 type ScriptFormat = 'recipe_short' | 'tool_viral';
 type CardTemplate = 'cover' | 'summary';
 
@@ -57,7 +60,6 @@ function wrapCanvasLines(
       current = candidate;
     } else {
       if (current) lines.push(current);
-      // Break overly long Korean tokens cleanly if needed
       if (ctx.measureText(word).width > maxWidth) {
         let slice = '';
         for (const ch of word) {
@@ -100,6 +102,101 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
+function renderTopCaptionOverlayBlob(text: string, accentYellow = false): Promise<Blob | null> {
+  const trimmed = text.trim();
+  if (!trimmed) return Promise.resolve(null);
+  const c = document.createElement('canvas');
+  c.width = 720;
+  c.height = 1280;
+  const ctx = c.getContext('2d');
+  if (!ctx) return Promise.resolve(null);
+
+  ctx.clearRect(0, 0, 720, 1280);
+  ctx.font = '800 36px "Noto Sans KR", sans-serif';
+  const lines = wrapCanvasLines(ctx, trimmed, 580, 2);
+  const lineH = 48;
+  const padX = 36;
+  const padY = 22;
+  const maxLineW = Math.max(...lines.map((l) => ctx.measureText(l).width), 180);
+  const boxW = Math.min(640, maxLineW + padX * 2);
+  const boxH = lines.length * lineH + padY * 2 - 8;
+  const boxX = (720 - boxW) / 2;
+  const boxY = 148;
+
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.32)';
+  ctx.shadowBlur = 18;
+  ctx.shadowOffsetY = 6;
+  drawRoundedRect(ctx, boxX, boxY, boxW, boxH, 24);
+  ctx.fillStyle = 'rgba(20, 14, 10, 0.72)';
+  ctx.fill();
+  ctx.restore();
+
+  drawRoundedRect(ctx, boxX, boxY, boxW, boxH, 24);
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+  ctx.stroke();
+
+  ctx.fillStyle = accentYellow ? '#FFD166' : '#FFFFFF';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  lines.forEach((line, idx) => {
+    const ty = boxY + padY + lineH * idx + lineH / 2 - 4;
+    ctx.fillText(line, 360, ty);
+  });
+
+  return new Promise((resolve) => c.toBlob((blob) => resolve(blob), 'image/png'));
+}
+
+function renderBottomBadgeOverlayBlob(badgeText: string, subText: string): Promise<Blob | null> {
+  const trimmed = badgeText.trim();
+  if (!trimmed) return Promise.resolve(null);
+  const c = document.createElement('canvas');
+  c.width = 720;
+  c.height = 1280;
+  const ctx = c.getContext('2d');
+  if (!ctx) return Promise.resolve(null);
+
+  ctx.clearRect(0, 0, 720, 1280);
+
+  // Place cleanly in YouTube Shorts / Reels safe zone (above bottom 22% UI!)
+  const boxW = 604;
+  const boxH = subText.trim() ? 104 : 74;
+  const boxX = (720 - boxW) / 2;
+  const boxY = 890;
+
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.38)';
+  ctx.shadowBlur = 22;
+  ctx.shadowOffsetY = 8;
+  drawRoundedRect(ctx, boxX, boxY, boxW, boxH, 28);
+  ctx.fillStyle = 'rgba(217, 79, 30, 0.90)';
+  ctx.fill();
+  ctx.restore();
+
+  drawRoundedRect(ctx, boxX, boxY, boxW, boxH, 28);
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(255, 242, 232, 0.45)';
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  if (subText.trim()) {
+    ctx.font = '800 28px "Noto Sans KR", sans-serif';
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillText(trimmed.slice(0, 34), 360, boxY + 36);
+    ctx.font = '700 22px "Noto Sans KR", sans-serif';
+    ctx.fillStyle = '#FFE8D9';
+    ctx.fillText(subText.trim().slice(0, 42), 360, boxY + 74);
+  } else {
+    ctx.font = '800 28px "Noto Sans KR", sans-serif';
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillText(trimmed.slice(0, 34), 360, boxY + boxH / 2);
+  }
+
+  return new Promise((resolve) => c.toBlob((blob) => resolve(blob), 'image/png'));
+}
+
 export function ShortsKitModal({ recipe, shareUrl, user, onClose }: ShortsKitModalProps) {
   const [tab, setTab] = useState<KitTab>('flow');
   const [scriptFormat, setScriptFormat] = useState<ScriptFormat>('recipe_short');
@@ -108,7 +205,157 @@ export function ShortsKitModal({ recipe, shareUrl, user, onClose }: ShortsKitMod
   const [aiFlowBundle, setAiFlowBundle] = useState<FlowPromptBundle | null>(null);
   const [flowLoading, setFlowLoading] = useState<boolean>(false);
   const [flowError, setFlowError] = useState<string | null>(null);
+
+  // 1-Click MP4 Auto-Finisher state
+  const [sourceVideoFile, setSourceVideoFile] = useState<File | null>(null);
+  const [sourceVideoUrl, setSourceVideoUrl] = useState<string>('');
+  const [sourceDuration, setSourceDuration] = useState<number>(10);
+  const [previewTime, setPreviewTime] = useState<number>(0);
+  const [cap1Text, setCap1Text] = useState<string>(() => `딱 ${recipe.prepMinutes}분 컷! ${recipe.title}`);
+  const [cap2Text, setCap2Text] = useState<string>(
+    () => recipe.steps[0]?.title || `${recipe.ingredients.slice(0, 2).map((i) => i.name).join(' + ')} 핵심 포인트!`
+  );
+  const [cap3Text, setCap3Text] = useState<string>(
+    () => recipe.steps[recipe.steps.length - 1]?.title || '오늘 저녁은 이걸로 끝!'
+  );
+  const [badgeTitle, setBadgeTitle] = useState<string>('1~4인분 자동 계량 · 원터치 타이머');
+  const [badgeSub, setBadgeSub] = useState<string>('고정댓글 · 프로필 링크 cook.heesoo.online/shorts');
+  const [badgeMode, setBadgeMode] = useState<'last3' | 'last4' | 'always'>('last3');
+  const [composing, setComposing] = useState<boolean>(false);
+  const [composeError, setComposeError] = useState<string | null>(null);
+  const [composedResultUrl, setComposedResultUrl] = useState<string>('');
+  const [composedFileName, setComposedFileName] = useState<string>('cookcut_short.mp4');
+  const [showComposedPreview, setShowComposedPreview] = useState<boolean>(false);
+  const [isDragging, setIsDragging] = useState<boolean>(false);
+
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (sourceVideoUrl) URL.revokeObjectURL(sourceVideoUrl);
+    };
+  }, [sourceVideoUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (composedResultUrl) URL.revokeObjectURL(composedResultUrl);
+    };
+  }, [composedResultUrl]);
+
+  const handleSelectSourceVideo = (file: File | null | undefined) => {
+    if (!file) return;
+    setComposeError(null);
+    if (!file.type.startsWith('video/') && !/\.(mp4|mov|webm|m4v)$/i.test(file.name)) {
+      setComposeError('MP4, MOV 또는 WebM 영상 파일을 선택해 주세요.');
+      return;
+    }
+    if (file.size > 30 * 1024 * 1024) {
+      setComposeError('영상 파일은 최대 30MB까지 업로드할 수 있습니다. (Flow 10~15초 클립은 보통 4~12MB)');
+      return;
+    }
+    const nextUrl = URL.createObjectURL(file);
+    setSourceVideoFile(file);
+    setSourceVideoUrl(nextUrl);
+    setPreviewTime(0);
+    setComposedResultUrl('');
+    setShowComposedPreview(false);
+  };
+
+  const triggerDownloadUrl = (url: string, filename: string) => {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  };
+
+  const handleComposeFinalMp4 = async () => {
+    if (composing) return;
+    if (!user) {
+      setComposeError('관리자 로그인 후 이용할 수 있습니다.');
+      return;
+    }
+    if (!sourceVideoFile) {
+      setComposeError('먼저 Google Flow에서 받은 원본 MP4 영상을 올려주세요.');
+      return;
+    }
+
+    setComposing(true);
+    setComposeError(null);
+    try {
+      // Ensure Noto Sans KR is ready before drawing crisp Korean overlays
+      if (document.fonts && document.fonts.ready) {
+        await document.fonts.ready;
+      }
+
+      const [cap1Blob, cap2Blob, cap3Blob, badgeBlob] = await Promise.all([
+        renderTopCaptionOverlayBlob(cap1Text, false),
+        renderTopCaptionOverlayBlob(cap2Text, false),
+        renderTopCaptionOverlayBlob(cap3Text, true),
+        renderBottomBadgeOverlayBlob(badgeTitle, badgeSub),
+      ]);
+
+      const badgeSeconds =
+        badgeMode === 'always'
+          ? Math.max(10, Math.ceil(sourceDuration))
+          : badgeMode === 'last4'
+            ? 4
+            : 3;
+
+      const safeStem =
+        `cookcut_${recipe.title.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 24) || 'short'}`;
+
+      const formData = new FormData();
+      formData.append('video', sourceVideoFile, sourceVideoFile.name || 'source.mp4');
+      if (cap1Blob) formData.append('cap1', cap1Blob, 'cap1.png');
+      if (cap2Blob) formData.append('cap2', cap2Blob, 'cap2.png');
+      if (cap3Blob) formData.append('cap3', cap3Blob, 'cap3.png');
+      if (badgeBlob) formData.append('badge', badgeBlob, 'badge.png');
+      formData.append('duration', String(Number(sourceDuration.toFixed(2))));
+      formData.append('badgeSeconds', String(badgeSeconds));
+      formData.append('filename', safeStem);
+
+      const token = await user.getIdToken();
+      const res = await fetch('/api/admin/shorts/compose', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+        body: formData,
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        setComposeError(errData.message || 'MP4 합성에 실패했습니다. 잠시 후 다시 시도해 주세요.');
+        return;
+      }
+
+      const mp4Blob = await res.blob();
+      const downloadName = `${safeStem}.mp4`;
+      const resultUrl = URL.createObjectURL(mp4Blob);
+      setComposedFileName(downloadName);
+      setComposedResultUrl(resultUrl);
+      setShowComposedPreview(true);
+      triggerDownloadUrl(resultUrl, downloadName);
+    } catch {
+      setComposeError('네트워크 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.');
+    } finally {
+      setComposing(false);
+    }
+  };
+
+  const t1 = sourceDuration / 3;
+  const t2 = (sourceDuration * 2) / 3;
+  const liveTopCaption =
+    previewTime < t1 ? cap1Text.trim() : previewTime < t2 ? cap2Text.trim() : cap3Text.trim();
+  const liveTopCaptionAccent = previewTime >= t2;
+  const badgeStartPreview =
+    badgeMode === 'always'
+      ? 0
+      : Math.max(0, sourceDuration - (badgeMode === 'last4' ? 4 : 3));
+  const showLiveBadge = Boolean(badgeTitle.trim()) && previewTime >= badgeStartPreview;
 
   const cleanShareUrl = shareUrl || `https://cook.heesoo.online/r/${recipe.videoId}`;
   const hubUrl = 'https://cook.heesoo.online/shorts';
@@ -577,6 +824,14 @@ ${topIngredients.map((t) => `• ${t}`).join('\n')}
           </button>
           <button
             type="button"
+            className={`shorts-kit-tab ${tab === 'compose' ? 'is-active' : ''}`}
+            onClick={() => setTab('compose')}
+          >
+            <Scissors size={15} />
+            <span>영상 마감 MP4</span>
+          </button>
+          <button
+            type="button"
             className={`shorts-kit-tab ${tab === 'script' ? 'is-active' : ''}`}
             onClick={() => setTab('script')}
           >
@@ -616,9 +871,10 @@ ${topIngredients.map((t) => `• ${t}`).join('\n')}
                   </span>
                 </div>
                 <p>
-                  Google AI Pro의 월 <strong>1,000 Flow 크레딧</strong>으로 추가 비용 없이 9:16 세로
-                  실사 요리 영상(지글지글 ASMR 소리 포함)을 뽑은 뒤, 마지막 2초에{' '}
-                  <strong>9:16 카드 PNG</strong>를 붙여 업로드하세요!
+                  Google AI Pro의 월 <strong>1,000 Flow 크레딧</strong>으로 9:16 실사 요리 영상(ASMR
+                  포함)을 무료 생성한 뒤, 다운받은 MP4를 바로 옆{' '}
+                  <strong>[영상 마감 MP4]</strong> 탭에 넣으면 상단 자막 + 하단 CTA 배지가 자연스럽게
+                  자동 합성됩니다!
                 </p>
                 <div className="shorts-flow-launch-row">
                   <button
@@ -710,6 +966,302 @@ ${topIngredients.map((t) => `• ${t}`).join('\n')}
                 </div>
                 <pre className="shorts-script-box compact">{activeFlow.vidsOutline}</pre>
               </div>
+            </div>
+          )}
+
+          {tab === 'compose' && (
+            <div className="shorts-kit-section">
+              <div className="shorts-flow-banner">
+                <div className="shorts-flow-banner-top">
+                  <strong>Flow 원본 MP4 원클릭 자동 마감 (자막 + 안전영역 배지)</strong>
+                  <span className="shorts-flow-badge">ASMR 소리 100% 유지 · 끊김 없음</span>
+                </div>
+                <p>
+                  Google Flow에서 받은 원본 <code>.mp4</code>만 올리면 뚝 끊기는 정지 엔딩컷 없이,
+                  쇼츠·릴스 안전영역에 <strong>3단 타이밍 자막 + 마지막 3초 반투명 CTA 배지</strong>만
+                  자연스럽게 입혀 바로 업로드 가능한 MP4로 뽑아줍니다.
+                </p>
+              </div>
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  handleSelectSourceVideo(e.target.files?.[0]);
+                  e.target.value = '';
+                }}
+              />
+
+              {!sourceVideoUrl ? (
+                <div
+                  className={`shorts-compose-dropzone ${isDragging ? 'is-dragging' : ''}`}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => fileInputRef.current?.click()}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      fileInputRef.current?.click();
+                    }
+                  }}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setIsDragging(true);
+                  }}
+                  onDragLeave={() => setIsDragging(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setIsDragging(false);
+                    handleSelectSourceVideo(e.dataTransfer.files?.[0]);
+                  }}
+                >
+                  <span className="shorts-compose-drop-icon">
+                    <Upload size={22} />
+                  </span>
+                  <strong>Google Flow 원본 MP4 끌어다 놓기 또는 클릭</strong>
+                  <p>
+                    최대 30MB · 9:16 세로(720×1280) 자동 최적화 · H.264 / AAC 쇼츠·릴스 표준 출력
+                  </p>
+                </div>
+              ) : (
+                <div className="shorts-compose-layout">
+                  <div className="shorts-compose-preview-col">
+                    <div className="shorts-live-stage">
+                      {showComposedPreview && composedResultUrl ? (
+                        <video
+                          key={composedResultUrl}
+                          src={composedResultUrl}
+                          className="shorts-live-video"
+                          controls
+                          playsInline
+                          loop
+                        />
+                      ) : (
+                        <>
+                          <video
+                            key={sourceVideoUrl}
+                            src={sourceVideoUrl}
+                            className="shorts-live-video"
+                            controls
+                            playsInline
+                            loop
+                            onLoadedMetadata={(e) => {
+                              const d = e.currentTarget.duration;
+                              if (Number.isFinite(d) && d > 0.5) {
+                                setSourceDuration(d);
+                              }
+                            }}
+                            onTimeUpdate={(e) => {
+                              setPreviewTime(e.currentTarget.currentTime);
+                            }}
+                          />
+                          {liveTopCaption && (
+                            <div
+                              className={`shorts-live-cap ${liveTopCaptionAccent ? 'is-accent' : ''}`}
+                            >
+                              {liveTopCaption}
+                            </div>
+                          )}
+                          {showLiveBadge && (
+                            <div className="shorts-live-badge">
+                              <strong>{badgeTitle}</strong>
+                              {badgeSub.trim() && <span>{badgeSub}</span>}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                    <div className="shorts-live-meta">
+                      {showComposedPreview && composedResultUrl
+                        ? '합성 완성본 MP4 미리보기'
+                        : `실시간 오버레이 미리보기 · 총 ${sourceDuration.toFixed(1)}초`}
+                    </div>
+                    {composedResultUrl && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost compact"
+                        onClick={() => setShowComposedPreview((prev) => !prev)}
+                      >
+                        <Play size={13} />
+                        {showComposedPreview ? '자막 편집 미리보기' : '합성 완성본 재생'}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="shorts-compose-fields">
+                    <div className="shorts-compose-filebar">
+                      <span className="shorts-compose-filename" title={sourceVideoFile?.name}>
+                        {sourceVideoFile?.name} (
+                        {((sourceVideoFile?.size || 0) / (1024 * 1024)).toFixed(1)}MB)
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-ghost compact"
+                        onClick={() => fileInputRef.current?.click()}
+                        disabled={composing}
+                      >
+                        영상 교체
+                      </button>
+                    </div>
+
+                    <div className="shorts-compose-field">
+                      <label htmlFor="shorts-cap-1">
+                        초반 자막 (0 ~ {t1.toFixed(1)}초)
+                      </label>
+                      <input
+                        id="shorts-cap-1"
+                        type="text"
+                        maxLength={48}
+                        value={cap1Text}
+                        onChange={(e) => {
+                          setCap1Text(e.target.value);
+                          setShowComposedPreview(false);
+                        }}
+                        placeholder="예: 딱 5분 컷! 버터간장 계란밥"
+                      />
+                    </div>
+
+                    <div className="shorts-compose-field">
+                      <label htmlFor="shorts-cap-2">
+                        중반 자막 ({t1.toFixed(1)} ~ {t2.toFixed(1)}초)
+                      </label>
+                      <input
+                        id="shorts-cap-2"
+                        type="text"
+                        maxLength={48}
+                        value={cap2Text}
+                        onChange={(e) => {
+                          setCap2Text(e.target.value);
+                          setShowComposedPreview(false);
+                        }}
+                        placeholder="예: 버터 지글지글 + 진간장 한 바퀴!"
+                      />
+                    </div>
+
+                    <div className="shorts-compose-field">
+                      <label htmlFor="shorts-cap-3">
+                        후반 강조 자막 ({t2.toFixed(1)} ~ {sourceDuration.toFixed(1)}초 · 골드 강조)
+                      </label>
+                      <input
+                        id="shorts-cap-3"
+                        type="text"
+                        maxLength={48}
+                        value={cap3Text}
+                        onChange={(e) => {
+                          setCap3Text(e.target.value);
+                          setShowComposedPreview(false);
+                        }}
+                        placeholder="예: 오늘 야식은 이걸로 종결!"
+                      />
+                    </div>
+
+                    <div className="shorts-compose-field">
+                      <label htmlFor="shorts-badge-title">하단 CTA 배지 메인 문구 (비우면 배지 숨김)</label>
+                      <input
+                        id="shorts-badge-title"
+                        type="text"
+                        maxLength={36}
+                        value={badgeTitle}
+                        onChange={(e) => {
+                          setBadgeTitle(e.target.value);
+                          setShowComposedPreview(false);
+                        }}
+                      />
+                    </div>
+
+                    <div className="shorts-compose-field">
+                      <label htmlFor="shorts-badge-sub">하단 CTA 배지 보조 문구</label>
+                      <input
+                        id="shorts-badge-sub"
+                        type="text"
+                        maxLength={44}
+                        value={badgeSub}
+                        onChange={(e) => {
+                          setBadgeSub(e.target.value);
+                          setShowComposedPreview(false);
+                        }}
+                      />
+                    </div>
+
+                    <div className="shorts-compose-field">
+                      <label>하단 CTA 배지 노출 시점</label>
+                      <div className="shorts-format-switch">
+                        <button
+                          type="button"
+                          className={`shorts-pill-btn ${badgeMode === 'last3' ? 'is-active' : ''}`}
+                          onClick={() => {
+                            setBadgeMode('last3');
+                            setShowComposedPreview(false);
+                          }}
+                        >
+                          마지막 3초 (추천)
+                        </button>
+                        <button
+                          type="button"
+                          className={`shorts-pill-btn ${badgeMode === 'last4' ? 'is-active' : ''}`}
+                          onClick={() => {
+                            setBadgeMode('last4');
+                            setShowComposedPreview(false);
+                          }}
+                        >
+                          마지막 4초
+                        </button>
+                        <button
+                          type="button"
+                          className={`shorts-pill-btn ${badgeMode === 'always' ? 'is-active' : ''}`}
+                          onClick={() => {
+                            setBadgeMode('always');
+                            setShowComposedPreview(false);
+                          }}
+                        >
+                          전체 표시
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="shorts-kit-actions">
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        onClick={() => void handleComposeFinalMp4()}
+                        disabled={composing}
+                      >
+                        {composing ? <Loader2 size={16} className="spin" /> : <Sparkles size={16} />}
+                        {composing ? 'MP4 자막·배지 합성 중...' : '완성 MP4 자동 합성 & 다운로드'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {composeError && <div className="inline-error">{composeError}</div>}
+
+              {composedResultUrl && (
+                <div className="shorts-compose-done">
+                  <strong>
+                    <Check size={15} style={{ verticalAlign: '-2px', marginRight: 4 }} />
+                    완성 MP4 생성 완료! 바로 유튜브 쇼츠·인스타 릴스에 올리세요.
+                  </strong>
+                  <div className="shorts-compose-done-actions">
+                    <button
+                      type="button"
+                      className="btn btn-primary compact"
+                      onClick={() => triggerDownloadUrl(composedResultUrl, composedFileName)}
+                    >
+                      <Download size={14} /> 다시 다운로드
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary compact"
+                      onClick={() => setTab('caption')}
+                    >
+                      고정댓글·캡션 복사하기
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
