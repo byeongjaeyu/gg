@@ -26,7 +26,21 @@ import {
   Video,
   XCircle,
 } from 'lucide-react';
-import { formatRelativeKo } from '../utils/community';
+import { communityPostToRecipe, formatRelativeKo } from '../utils/community';
+import type { CommunityPost, Recipe } from '../types';
+import { ShortsStudioWorkbench } from './ShortsStudioWorkbench';
+
+interface ShortsStudioFeedItem {
+  kind: 'community' | 'youtube';
+  id: string;
+  title: string;
+  category: string;
+  prepMinutes: number;
+  baseServings: number;
+  sharePath: string;
+  post?: CommunityPost;
+  recipe?: Recipe;
+}
 
 interface AdminOverview {
   adminEmail: string;
@@ -158,7 +172,7 @@ interface AdminCachedRecipeItem {
   createdAt: string;
 }
 
-type AdminTab = 'reports' | 'posts' | 'payments' | 'coupang' | 'recipes';
+type AdminTab = 'shorts' | 'coupang' | 'reports' | 'posts' | 'payments' | 'recipes';
 
 const COUPANG_MODE_LABELS: Record<string, string> = {
   openapi: 'Open API 자동 딥링크',
@@ -193,7 +207,7 @@ export function AdminDashboard({
   onOpenShortsKitByPostId,
   onOpenShortsKitByVideoId,
 }: AdminDashboardProps) {
-  const [activeTab, setActiveTab] = useState<AdminTab>('reports');
+  const [activeTab, setActiveTab] = useState<AdminTab>('shorts');
   const [loading, setLoading] = useState<boolean>(true);
   const [forbidden, setForbidden] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
@@ -211,6 +225,13 @@ export function AdminDashboard({
   const [orderStatusFilter, setOrderStatusFilter] = useState<'ALL' | 'DONE' | 'FAILED' | 'PENDING'>('ALL');
 
   const [cachedRecipes, setCachedRecipes] = useState<AdminCachedRecipeItem[]>([]);
+  const [shortsFeed, setShortsFeed] = useState<ShortsStudioFeedItem[]>([]);
+  const [selectedStudioKey, setSelectedStudioKey] = useState<string>('');
+  const [studioMode, setStudioMode] = useState<'recipe' | 'custom'>('recipe');
+  const [studioQuery, setStudioQuery] = useState<string>('');
+  const [customDishTitle, setCustomDishTitle] = useState<string>('5분 버터간장 계란밥');
+  const [customIngredientsText, setCustomIngredientsText] = useState<string>('버터, 계란, 진간장, 밥, 참깨');
+
   const [coupangData, setCoupangData] = useState<AdminCoupangData | null>(null);
   const [cpPartnerId, setCpPartnerId] = useState<string>('');
   const [cpSubId, setCpSubId] = useState<string>('cookcut');
@@ -271,20 +292,22 @@ export function AdminDashboard({
       }
       setOverview(ovData as AdminOverview);
 
-      const [repRes, postRes, payRes, recRes, cpRes] = await Promise.all([
+      const [repRes, postRes, payRes, recRes, cpRes, feedRes] = await Promise.all([
         authedFetch('/api/admin/reports'),
         authedFetch('/api/admin/posts'),
         authedFetch('/api/admin/payments'),
         authedFetch('/api/admin/recipes'),
         authedFetch('/api/admin/coupang'),
+        fetch('/api/shorts/feed'),
       ]);
 
-      const [repData, postData, payData, recData, cpJson] = await Promise.all([
+      const [repData, postData, payData, recData, cpJson, feedJson] = await Promise.all([
         repRes.json().catch(() => ({})),
         postRes.json().catch(() => ({})),
         payRes.json().catch(() => ({})),
         recRes.json().catch(() => ({})),
         cpRes.json().catch(() => ({})),
+        feedRes.json().catch(() => ({})),
       ]);
 
       setReports(Array.isArray(repData.reports) ? repData.reports : []);
@@ -292,6 +315,12 @@ export function AdminDashboard({
       setOrders(Array.isArray(payData.orders) ? payData.orders : []);
       setWallets(Array.isArray(payData.wallets) ? payData.wallets : []);
       setCachedRecipes(Array.isArray(recData.recipes) ? recData.recipes : []);
+      const feedItems: ShortsStudioFeedItem[] = Array.isArray(feedJson.items) ? feedJson.items : [];
+      setShortsFeed(feedItems);
+      setSelectedStudioKey((prev) => {
+        if (prev && feedItems.some((it) => `${it.kind}:${it.id}` === prev)) return prev;
+        return feedItems[0] ? `${feedItems[0].kind}:${feedItems[0].id}` : '';
+      });
       if (cpRes.ok && cpJson?.settings) {
         const typed = cpJson as AdminCoupangData;
         setCoupangData(typed);
@@ -484,6 +513,125 @@ export function AdminDashboard({
     }
     return orders.filter((o) => o.status === orderStatusFilter);
   }, [orders, orderStatusFilter]);
+
+  const filteredStudioFeed = useMemo(() => {
+    const q = studioQuery.trim().toLowerCase();
+    if (!q) return shortsFeed;
+    return shortsFeed.filter(
+      (it) => it.title.toLowerCase().includes(q) || it.category.toLowerCase().includes(q)
+    );
+  }, [shortsFeed, studioQuery]);
+
+  const activeStudioTarget = useMemo<{ recipe: Recipe; shareUrl: string }>(() => {
+    if (studioMode === 'custom') {
+      const title = customDishTitle.trim() || '5분 초간단 자취요리';
+      const ingNames = customIngredientsText
+        .split(/[,/\n]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      return {
+        recipe: {
+          videoId: 'custom_short',
+          youtubeUrl: 'https://cook.heesoo.online/shorts',
+          title,
+          channelName: '쿡컷 쇼츠',
+          thumbnailUrl: '',
+          summary: `${title} 초간단 실전 레시피`,
+          category: '자취요리',
+          difficulty: '쉬움',
+          prepMinutes: 10,
+          baseServings: 1,
+          ingredients: ingNames.map((name) => ({
+            name,
+            amount: null,
+            unit: '적당량',
+            note: '',
+            essential: true,
+            coupangQuery: name,
+          })),
+          steps: [
+            {
+              order: 1,
+              title: `${ingNames.slice(0, 2).join(' + ') || title} 준비`,
+              instruction: '재료를 한입 크기로 손질해 주세요.',
+              timerSeconds: null,
+              timestampSeconds: null,
+              tip: '',
+            },
+            {
+              order: 2,
+              title: '센 불에 빠르게 볶기',
+              instruction: '지글지글 맛있게 익혀 완성합니다.',
+              timerSeconds: 120,
+              timestampSeconds: null,
+              tip: '',
+            },
+          ],
+          sourceType: 'curated',
+          isPublic: true,
+          createdAt: '',
+        },
+        shareUrl: 'https://cook.heesoo.online/shorts',
+      };
+    }
+
+    const picked =
+      shortsFeed.find((it) => `${it.kind}:${it.id}` === selectedStudioKey) || shortsFeed[0];
+    if (picked) {
+      const resolvedRecipe =
+        picked.kind === 'community' && picked.post
+          ? communityPostToRecipe(picked.post)
+          : picked.recipe;
+      if (resolvedRecipe) {
+        return {
+          recipe: resolvedRecipe,
+          shareUrl: `https://cook.heesoo.online${picked.sharePath}`,
+        };
+      }
+    }
+
+    return {
+      recipe: {
+        videoId: 'cookcut_home',
+        youtubeUrl: 'https://cook.heesoo.online/shorts',
+        title: customDishTitle.trim() || '10분 초간단 집밥',
+        channelName: '쿡컷',
+        thumbnailUrl: '',
+        summary: '인분 자동 계량 + 원터치 요리 타이머',
+        category: '자취요리',
+        difficulty: '쉬움',
+        prepMinutes: 10,
+        baseServings: 1,
+        ingredients: [
+          { name: '버터', amount: 1, unit: '큰술', note: '', essential: true, coupangQuery: '버터' },
+          { name: '계란', amount: 2, unit: '개', note: '', essential: true, coupangQuery: '계란' },
+          { name: '진간장', amount: 1, unit: '큰술', note: '', essential: true, coupangQuery: '진간장' },
+        ],
+        steps: [
+          {
+            order: 1,
+            title: '버터에 계란 노릇하게 굽기',
+            instruction: '가장자리가 바삭해지게 구워주세요.',
+            timerSeconds: 90,
+            timestampSeconds: null,
+            tip: '',
+          },
+          {
+            order: 2,
+            title: '간장 한 바퀴 두르고 완성',
+            instruction: '따뜻한 밥 위에 올려 비벼 드세요.',
+            timerSeconds: null,
+            timestampSeconds: null,
+            tip: '',
+          },
+        ],
+        sourceType: 'curated',
+        isPublic: true,
+        createdAt: '',
+      },
+      shareUrl: 'https://cook.heesoo.online/shorts',
+    };
+  }, [studioMode, customDishTitle, customIngredientsText, shortsFeed, selectedStudioKey]);
 
   // 1. Auth loading
   if (!authReady) {
@@ -697,6 +845,14 @@ export function AdminDashboard({
         <nav className="admin-tabs" aria-label="관리자 메뉴">
           <button
             type="button"
+            className={`admin-tab-btn ${activeTab === 'shorts' ? 'is-active' : ''}`}
+            onClick={() => setActiveTab('shorts')}
+          >
+            <Video size={15} />
+            <span>쇼츠 만들기</span>
+          </button>
+          <button
+            type="button"
             className={`admin-tab-btn ${activeTab === 'coupang' ? 'is-active' : ''}`}
             onClick={() => setActiveTab('coupang')}
           >
@@ -748,6 +904,102 @@ export function AdminDashboard({
           </div>
         ) : (
           <>
+            {/* TAB 0: 1-SCREEN SHORTS STUDIO */}
+            {activeTab === 'shorts' && (
+              <section className="admin-panel">
+                <div className="admin-panel-head">
+                  <div>
+                    <h2>원클릭 쇼츠 스튜디오 (Flow → 쿠팡/쿡컷 자동 마감)</h2>
+                    <p className="admin-muted" style={{ margin: '4px 0 0' }}>
+                      이동 없이 한 화면에서 레시피 선택 → Flow 프롬프트 복사 → MP4 배지 합성 → 실제 클릭 링크 복사까지 끝냅니다.
+                    </p>
+                  </div>
+                  <div className="community-sort-group">
+                    <button
+                      type="button"
+                      className={`comm-sort-btn ${studioMode === 'recipe' ? 'is-active' : ''}`}
+                      onClick={() => setStudioMode('recipe')}
+                    >
+                      등록 레시피 ({shortsFeed.length})
+                    </button>
+                    <button
+                      type="button"
+                      className={`comm-sort-btn ${studioMode === 'custom' ? 'is-active' : ''}`}
+                      onClick={() => setStudioMode('custom')}
+                    >
+                      직접 요리명 입력
+                    </button>
+                  </div>
+                </div>
+
+                <div className="shorts-studio-picker">
+                  {studioMode === 'recipe' ? (
+                    <div className="shorts-studio-picker-row">
+                      <label className="admin-search-box" aria-label="레시피 검색">
+                        <Search size={15} />
+                        <input
+                          type="search"
+                          value={studioQuery}
+                          onChange={(e) => setStudioQuery(e.target.value)}
+                          placeholder="레시피 필터링 (예: 김치, 제육, 계란)"
+                        />
+                      </label>
+                      <select
+                        className="shorts-studio-select"
+                        aria-label="쇼츠를 만들 레시피 선택"
+                        value={selectedStudioKey}
+                        onChange={(e) => setSelectedStudioKey(e.target.value)}
+                      >
+                        {filteredStudioFeed.map((item) => {
+                          const key = `${item.kind}:${item.id}`;
+                          return (
+                            <option key={key} value={key}>
+                              [{item.kind === 'community' ? '커뮤니티' : 'AI캐시'}] {item.title} ({item.prepMinutes}분)
+                            </option>
+                          );
+                        })}
+                        {filteredStudioFeed.length === 0 && (
+                          <option value="">검색 결과 없음 — &lsquo;직접 요리명 입력&rsquo;을 이용해 보세요</option>
+                        )}
+                      </select>
+                    </div>
+                  ) : (
+                    <div className="shorts-compose-two-col">
+                      <div className="shorts-compose-field">
+                        <label htmlFor="admin-custom-dish">요리 이름</label>
+                        <input
+                          id="admin-custom-dish"
+                          type="text"
+                          value={customDishTitle}
+                          onChange={(e) => setCustomDishTitle(e.target.value)}
+                          placeholder="예: 5분 버터간장 계란밥"
+                        />
+                      </div>
+                      <div className="shorts-compose-field">
+                        <label htmlFor="admin-custom-ings">핵심 재료 (쉼표로 구분 → 쿠팡 링크 자동 생성)</label>
+                        <input
+                          id="admin-custom-ings"
+                          type="text"
+                          value={customIngredientsText}
+                          onChange={(e) => setCustomIngredientsText(e.target.value)}
+                          placeholder="예: 버터, 계란, 진간장, 밥"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <ShortsStudioWorkbench
+                  recipe={activeStudioTarget.recipe}
+                  shareUrl={activeStudioTarget.shareUrl}
+                  user={user}
+                  coupangModeLabel={
+                    COUPANG_MODE_LABELS[overview?.coupangActiveMode || 'search'] || '쿠팡 연동'
+                  }
+                />
+              </section>
+            )}
+
             {/* TAB 1: REPORTS */}
             {activeTab === 'reports' && (
               <section className="admin-panel">
