@@ -56,6 +56,7 @@ import { CookingMode } from './components/CookingMode';
 import { ApiKeyModal } from './components/ApiKeyModal';
 import { PixelCookingLoader } from './components/PixelCookingLoader';
 import { CreditShopModal } from './components/CreditShopModal';
+import { PwaInstallPrompt } from './components/PwaInstallPrompt';
 
 const API_KEY_STORAGE = 'cookcut_gemini_api_key';
 const QUICK_SEARCH_KEYWORDS = ['제육볶음', '김치찌개', '닭도리탕', '알리오 올리오', '된장찌개', '계란볶음밥'];
@@ -135,6 +136,45 @@ export function App() {
       const next = new URL(window.location.href);
       next.hostname = 'localhost';
       window.location.replace(next.toString());
+    }
+  }, []);
+
+  // Support PWA manifest shortcut (?tab=cookbook) and Android Share Target (?shared_url / ?shared_text)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('tab') === 'cookbook') {
+      setActiveTab('cookbook');
+    }
+
+    const sharedRaw = [
+      params.get('shared_url') || '',
+      params.get('shared_text') || '',
+      params.get('shared_title') || '',
+    ]
+      .join(' ')
+      .trim();
+
+    if (sharedRaw) {
+      const urlMatch = sharedRaw.match(/https?:\/\/[^\s]+/);
+      const candidate = urlMatch ? urlMatch[0] : sharedRaw;
+      const sharedVideoId = extractYouTubeVideoId(candidate);
+      if (sharedVideoId) {
+        setYoutubeUrl(`https://www.youtube.com/watch?v=${sharedVideoId}`);
+        setActiveTab('discover');
+      } else if (sharedRaw.length > 0) {
+        setYoutubeUrl(sharedRaw.slice(0, 80));
+        setActiveTab('discover');
+      }
+      // Clean share params from URL without losing preview flags
+      params.delete('shared_url');
+      params.delete('shared_text');
+      params.delete('shared_title');
+      const nextSearch = params.toString();
+      window.history.replaceState(
+        {},
+        '',
+        `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}`
+      );
     }
   }, []);
 
@@ -1421,6 +1461,10 @@ export function App() {
         onSave={handleSaveApiKey}
         onClear={() => handleSaveApiKey('')}
         onClose={() => setApiKeyModalOpen(false)}
+      />
+
+      <PwaInstallPrompt
+        hidden={Boolean(selectedRecipe) || creditShopOpen || Boolean(paymentResult)}
       />
 
       <PixelCookingLoader

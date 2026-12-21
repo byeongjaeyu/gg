@@ -1419,6 +1419,12 @@ app.post('/api/analyze', async (req, res) => {
 
 const distDir = path.join(__dirname, 'dist');
 if (fs.existsSync(distDir)) {
+  app.use((req, res, next) => {
+    if (req.path === '/sw.js' || req.path === '/manifest.webmanifest') {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    }
+    next();
+  });
   app.use(express.static(distDir));
   app.use((req, res, next) => {
     if (req.method === 'GET' && !req.path.startsWith('/api/')) {

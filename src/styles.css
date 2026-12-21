@@ -3477,3 +3477,160 @@ body {
   }
 }
 
+/* ============================================================================
+   PWA INSTALL BANNER & iOS ADD-TO-HOME-SCREEN GUIDE
+   ============================================================================ */
+.pwa-install-banner {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  z-index: 44;
+  width: min(410px, calc(100vw - 32px));
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 18px;
+  background: rgba(255, 253, 249, 0.97);
+  border: 1.5px solid #edd9c8;
+  box-shadow: 0 14px 36px rgba(43, 29, 20, 0.16);
+  backdrop-filter: blur(12px);
+}
+
+.pwa-banner-icon {
+  border-radius: 11px;
+  flex-shrink: 0;
+  box-shadow: 0 3px 8px rgba(217, 83, 47, 0.24);
+}
+
+.pwa-banner-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pwa-banner-copy strong {
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: var(--text);
+  line-height: 1.25;
+}
+
+.pwa-banner-copy span {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+.pwa-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.pwa-install-cta {
+  white-space: nowrap;
+  padding: 8px 12px;
+  font-size: 0.8rem;
+}
+
+.pwa-dismiss-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.pwa-dismiss-btn:hover {
+  background: #f3eae2;
+  color: var(--text);
+}
+
+.pwa-ios-modal {
+  width: min(430px, 100%);
+  max-width: 430px;
+}
+
+.pwa-ios-steps {
+  list-style: none;
+  margin: 14px 0 18px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pwa-ios-steps li {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 14px;
+  background: #fff8f1;
+  border: 1px solid #f0dfd0;
+}
+
+.pwa-ios-step-num {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  font-size: 0.78rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.pwa-ios-steps strong {
+  display: block;
+  font-size: 0.88rem;
+  color: var(--text);
+  margin-bottom: 3px;
+}
+
+.pwa-ios-steps p {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.inline-icon {
+  display: inline;
+  vertical-align: -2px;
+  color: var(--accent);
+}
+
+@media (max-width: 768px) {
+  .pwa-install-banner {
+    left: 12px;
+    right: 12px;
+    width: auto;
+    bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+    padding: 10px 12px;
+    gap: 10px;
+  }
+
+  .pwa-banner-copy strong {
+    font-size: 0.84rem;
+  }
+
+  .pwa-banner-copy span {
+    font-size: 0.73rem;
+  }
+}
+
+
