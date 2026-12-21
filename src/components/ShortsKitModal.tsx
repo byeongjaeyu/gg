@@ -3,11 +3,15 @@ import {
   Check,
   Copy,
   Download,
+  ExternalLink,
   FileText,
+  Film,
   Image as ImageIcon,
+  Loader2,
   MessageSquare,
   Sparkles,
   Video,
+  Wand2,
   X,
 } from 'lucide-react';
 import type { Recipe } from '../types';
@@ -18,9 +22,22 @@ interface ShortsKitModalProps {
   onClose: () => void;
 }
 
-type KitTab = 'script' | 'caption' | 'card';
+type KitTab = 'script' | 'caption' | 'card' | 'flow';
 type ScriptFormat = 'recipe_short' | 'tool_viral';
 type CardTemplate = 'cover' | 'summary';
+
+interface FlowPromptBundle {
+  dishEn: string;
+  oneShot15s: string;
+  scenes: Array<{
+    label: string;
+    duration: string;
+    prompt: string;
+  }>;
+  vidsOutline: string;
+  aiGenerated?: boolean;
+  cached?: boolean;
+}
 
 function wrapCanvasLines(
   ctx: CanvasRenderingContext2D,
@@ -82,10 +99,13 @@ function drawRoundedRect(
 }
 
 export function ShortsKitModal({ recipe, shareUrl, onClose }: ShortsKitModalProps) {
-  const [tab, setTab] = useState<KitTab>('script');
+  const [tab, setTab] = useState<KitTab>('flow');
   const [scriptFormat, setScriptFormat] = useState<ScriptFormat>('recipe_short');
   const [cardTemplate, setCardTemplate] = useState<CardTemplate>('cover');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [aiFlowBundle, setAiFlowBundle] = useState<FlowPromptBundle | null>(null);
+  const [flowLoading, setFlowLoading] = useState<boolean>(false);
+  const [flowError, setFlowError] = useState<string | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const cleanShareUrl = shareUrl || `https://cook.heesoo.online/r/${recipe.videoId}`;
@@ -99,6 +119,85 @@ export function ShortsKitModal({ recipe, shareUrl, onClose }: ShortsKitModalProp
       }),
     [recipe.ingredients]
   );
+
+  const defaultFlowBundle = useMemo<FlowPromptBundle>(() => {
+    const ingNames = recipe.ingredients
+      .slice(0, 5)
+      .map((i) => i.name)
+      .join(', ');
+    const stepSummary = recipe.steps
+      .slice(0, 3)
+      .map((s) => s.title)
+      .join(' -> ');
+
+    return {
+      dishEn: recipe.title,
+      oneShot15s: `Cinematic 15-second vertical cooking video of Korean dish "${recipe.title}" (${ingNames}). Fast 3-beat visual sequence: (1) sizzling hot pan with fresh ingredients dropping into glistening oil, (2) dynamic high-heat stirring and glossy sauce caramelizing with rising steam, (3) mouthwatering plated dish lifted with chopsticks in warm golden kitchen light. Rich natural ASMR cooking audio: crisp sizzle, bubbling sauce, gentle clink of cookware, no background music. 9:16 vertical, photorealistic macro food cinematography, shallow depth of field, no on-screen text, no watermarks.`,
+      scenes: [
+        {
+          label: 'Scene 1 · 훅 인트로 (6초)',
+          duration: '6s',
+          prompt: `Extreme macro vertical close-up of fresh ingredients (${ingNames}) hitting a hot sizzling pan for "${recipe.title}". Oil splatters delicately, aromatic steam rises into warm golden kitchen lighting. Rich natural ASMR sizzling sound, no music. 9:16 vertical, photorealistic food commercial cinematography, no text overlay.`,
+        },
+        {
+          label: 'Scene 2 · 핵심 조리 액션 (8초)',
+          duration: '8s',
+          prompt: `Dynamic low-angle close-up cooking "${recipe.title}" (${stepSummary}). Glossy sauce coating the ingredients in a pan, lively stir-frying motion, rising steam catching warm rim light, shallow depth of field. Natural ASMR bubbling and sizzling cooking sounds, no music. 9:16 vertical, photorealistic macro cinematography, no text overlay.`,
+        },
+        {
+          label: 'Scene 3 · 완성 클로즈업 & 한입 (6초)',
+          duration: '6s',
+          prompt: `Slow cinematic push-in on freshly plated glossy "${recipe.title}" on a minimalist ceramic dish. A pair of chopsticks lifts a generous steaming bite toward camera, glistening texture, warm cozy Korean home kitchen ambiance. Subtle crisp and juicy ASMR sound, no music. 9:16 vertical, photorealistic food cinematography, no text overlay.`,
+        },
+      ],
+      vidsOutline: `[Google Vids 22초 조립 타임라인]
+• 0~6초 (Scene 1 클립): 자막 "딱 ${recipe.prepMinutes}분 컷! ${recipe.title}"
+• 6~14초 (Scene 2 클립): 자막 "핵심 재료: ${ingNames}"
+• 14~20초 (Scene 3 클립): 자막 "잡담 없이 원터치 타이머로 따라 하기"
+• 20~22초 (쿡컷 9:16 PNG 카드 삽입): 자막 "인분 자동 계량 👉 프로필 링크 cook.heesoo.online/shorts"`,
+      aiGenerated: false,
+    };
+  }, [recipe]);
+
+  const activeFlow = aiFlowBundle || defaultFlowBundle;
+
+  const handleGenerateAiFlowPrompts = async () => {
+    if (flowLoading) return;
+    setFlowLoading(true);
+    setFlowError(null);
+    try {
+      const res = await fetch('/api/shorts/flow-prompts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: recipe.title,
+          summary: recipe.summary,
+          category: recipe.category,
+          prepMinutes: recipe.prepMinutes,
+          baseServings: recipe.baseServings,
+          ingredients: recipe.ingredients.slice(0, 10).map((i) => i.name),
+          steps: recipe.steps.slice(0, 6).map((s) => `${s.title}: ${s.instruction}`),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setFlowError(data.message || 'AI 프롬프트 생성에 실패했습니다.');
+        return;
+      }
+      setAiFlowBundle({
+        dishEn: data.dishEn || recipe.title,
+        oneShot15s: data.oneShot15s || defaultFlowBundle.oneShot15s,
+        scenes: Array.isArray(data.scenes) && data.scenes.length > 0 ? data.scenes : defaultFlowBundle.scenes,
+        vidsOutline: data.vidsOutline || defaultFlowBundle.vidsOutline,
+        aiGenerated: true,
+        cached: Boolean(data.cached),
+      });
+    } catch {
+      setFlowError('네트워크 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.');
+    } finally {
+      setFlowLoading(false);
+    }
+  };
 
   // Format 1: "꿀팁 툴 소개" 바이럴형 대본
   const toolViralScript = useMemo(() => {
@@ -460,6 +559,14 @@ ${topIngredients.map((t) => `• ${t}`).join('\n')}
         <div className="shorts-kit-tabs" role="tablist">
           <button
             type="button"
+            className={`shorts-kit-tab ${tab === 'flow' ? 'is-active' : ''}`}
+            onClick={() => setTab('flow')}
+          >
+            <Film size={15} />
+            <span>Flow · Vids</span>
+          </button>
+          <button
+            type="button"
             className={`shorts-kit-tab ${tab === 'script' ? 'is-active' : ''}`}
             onClick={() => setTab('script')}
           >
@@ -480,11 +587,122 @@ ${topIngredients.map((t) => `• ${t}`).join('\n')}
             onClick={() => setTab('card')}
           >
             <ImageIcon size={15} />
-            <span>9:16 세로 카드</span>
+            <span>9:16 카드</span>
           </button>
         </div>
 
         <div className="credit-modal-body shorts-kit-body">
+          {tab === 'flow' && (
+            <div className="shorts-kit-section">
+              <div className="shorts-flow-banner">
+                <div className="shorts-flow-banner-top">
+                  <strong>Google Flow · Vids 실사 ASMR 쇼츠 프롬프트</strong>
+                  <span className={`shorts-flow-badge ${activeFlow.aiGenerated ? '' : 'default'}`}>
+                    {activeFlow.aiGenerated
+                      ? activeFlow.cached
+                        ? 'Gemini AI 정밀 번역 (캐시)'
+                        : 'Gemini AI 정밀 번역 완료'
+                      : '기본 영문 템플릿'}
+                  </span>
+                </div>
+                <p>
+                  Google AI Pro의 월 <strong>1,000 Flow 크레딧</strong>으로 추가 비용 없이 9:16 세로
+                  실사 요리 영상(지글지글 ASMR 소리 포함)을 뽑은 뒤, 마지막 2초에{' '}
+                  <strong>9:16 카드 PNG</strong>를 붙여 업로드하세요!
+                </p>
+                <div className="shorts-flow-launch-row">
+                  <button
+                    type="button"
+                    className="btn btn-primary compact"
+                    onClick={() => void handleGenerateAiFlowPrompts()}
+                    disabled={flowLoading}
+                  >
+                    {flowLoading ? <Loader2 size={14} className="spin" /> : <Wand2 size={14} />}
+                    {flowLoading
+                      ? 'Gemini 시네마틱 번역 중...'
+                      : activeFlow.aiGenerated
+                        ? 'AI 프롬프트 다시 확인'
+                        : 'Gemini 영어 시네마틱 정밀 생성'}
+                  </button>
+                  <a
+                    href="https://labs.google/fx/tools/flow"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn btn-dark compact"
+                  >
+                    Google Flow 열기 <ExternalLink size={13} />
+                  </a>
+                  <a
+                    href="https://docs.google.com/videos"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn btn-ghost compact"
+                  >
+                    Google Vids 열기 <ExternalLink size={13} />
+                  </a>
+                </div>
+                {flowError && <div className="inline-error">{flowError}</div>}
+              </div>
+
+              {/* 1. 15-second All-in-One Prompt (Omni Flash 1.2) */}
+              <div className="shorts-flow-scene-card">
+                <div className="shorts-copy-block-head">
+                  <strong>원샷 15초 풀영상 (Omni Flash 1.2 · 9:16)</strong>
+                  <button
+                    type="button"
+                    className="btn btn-secondary compact"
+                    onClick={() => void copyToClipboard('flow_oneshot', activeFlow.oneShot15s)}
+                  >
+                    {copiedKey === 'flow_oneshot' ? <Check size={14} /> : <Copy size={14} />}
+                    {copiedKey === 'flow_oneshot' ? '복사됨' : '프롬프트 복사'}
+                  </button>
+                </div>
+                <pre className="shorts-flow-prompt-text">{activeFlow.oneShot15s}</pre>
+              </div>
+
+              {/* 2. 3-Scene Split Prompts (Veo 3.1 Lite · 10 credits/clip) */}
+              <div className="shorts-flow-scene-list">
+                {activeFlow.scenes.map((scene, idx) => {
+                  const key = `flow_scene_${idx}`;
+                  return (
+                    <div key={key} className="shorts-flow-scene-card">
+                      <div className="shorts-copy-block-head">
+                        <strong>
+                          {scene.label} <span className="admin-muted">· Veo 3.1</span>
+                        </strong>
+                        <button
+                          type="button"
+                          className="btn btn-ghost compact"
+                          onClick={() => void copyToClipboard(key, scene.prompt)}
+                        >
+                          {copiedKey === key ? <Check size={14} /> : <Copy size={14} />}
+                          {copiedKey === key ? '복사됨' : '복사'}
+                        </button>
+                      </div>
+                      <pre className="shorts-flow-prompt-text">{scene.prompt}</pre>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* 3. Google Vids Assembly Outline */}
+              <div className="shorts-copy-block">
+                <div className="shorts-copy-block-head">
+                  <strong>Google Vids 조립 · 자막 타임라인</strong>
+                  <button
+                    type="button"
+                    className="btn btn-secondary compact"
+                    onClick={() => void copyToClipboard('flow_vids', activeFlow.vidsOutline)}
+                  >
+                    {copiedKey === 'flow_vids' ? <Check size={14} /> : <Copy size={14} />}
+                    {copiedKey === 'flow_vids' ? '복사됨' : '타임라인 복사'}
+                  </button>
+                </div>
+                <pre className="shorts-script-box compact">{activeFlow.vidsOutline}</pre>
+              </div>
+            </div>
+          )}
+
           {tab === 'script' && (
             <div className="shorts-kit-section">
               <div className="shorts-format-switch">

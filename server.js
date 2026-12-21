@@ -3978,6 +3978,162 @@ app.get('/api/shorts/feed', async (_req, res) => {
   }
 });
 
+// Generate English Cinematic Google Flow (Veo 3.1 / Omni Flash 1.2) & Google Vids prompts
+const flowPromptRateMap = new Map();
+const FLOW_PROMPT_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+app.post('/api/shorts/flow-prompts', async (req, res) => {
+  const title = clampString(req.body?.title, 100, '');
+  const summary = clampString(req.body?.summary, 240, '');
+  const category = clampString(req.body?.category, 40, '요리');
+  const prepMinutes = Math.max(1, Math.min(180, Number(req.body?.prepMinutes) || 15));
+  const baseServings = Math.max(1, Math.min(20, Number(req.body?.baseServings) || 2));
+  const ingredients = Array.isArray(req.body?.ingredients)
+    ? req.body.ingredients.slice(0, 12).map((x) => clampString(String(x || ''), 60, '')).filter(Boolean)
+    : [];
+  const steps = Array.isArray(req.body?.steps)
+    ? req.body.steps.slice(0, 8).map((x) => clampString(String(x || ''), 140, '')).filter(Boolean)
+    : [];
+
+  if (!title) {
+    return res.status(400).json({ message: '요리 제목이 필요합니다.' });
+  }
+
+  const cacheHash = crypto
+    .createHash('sha256')
+    .update(JSON.stringify({ title, summary, ingredients: ingredients.slice(0, 8), steps: steps.slice(0, 5) }))
+    .digest('hex')
+    .slice(0, 28);
+  const cacheRef = db.collection('flowPromptCache').doc(cacheHash);
+
+  try {
+    const cachedSnap = await cacheRef.get();
+    if (cachedSnap.exists) {
+      const c = cachedSnap.data() || {};
+      if (Number(c.expiresAt || 0) > Date.now() && c.oneShot15s && Array.isArray(c.scenes)) {
+        return res.json({
+          dishEn: c.dishEn || title,
+          oneShot15s: c.oneShot15s,
+          scenes: c.scenes,
+          vidsOutline: c.vidsOutline || '',
+          cached: true,
+        });
+      }
+    }
+  } catch {
+    // ignore cache read failures
+  }
+
+  const serverKey = String(process.env.GEMINI_API_KEY || '').trim();
+  if (!serverKey) {
+    return res.status(503).json({ message: '서버 AI 키가 설정되어 있지 않습니다.' });
+  }
+
+  // Lightweight per-client daily rate limit (15 generations/day)
+  const rateKey = `${getKstDateKey()}:${getClientKey(req)}`;
+  const prevCount = Number(flowPromptRateMap.get(rateKey) || 0);
+  if (prevCount >= 15) {
+    return res.status(429).json({
+      message: '오늘 AI 프롬프트 생성 한도(15회)에 도달했습니다. 기본 프롬프트를 사용해 주세요.',
+    });
+  }
+
+  const promptText = `You are a world-class viral Korean food cinematography director creating prompts for Google Flow (Veo 3.1 Lite & Omni Flash 1.2) vertical 9:16 cooking Shorts with native ASMR cooking audio.
+
+Recipe details:
+- Korean Title: ${title}
+- Category: ${category}
+- Prep Time: ${prepMinutes} minutes (${baseServings} servings)
+- Summary: ${summary}
+- Key Ingredients: ${ingredients.join(', ')}
+- Steps: ${steps.map((s, i) => `${i + 1}. ${s}`).join(' | ')}
+
+Return ONLY valid JSON matching this exact schema:
+{
+  "dishEn": "Appetizing natural English name of the dish",
+  "oneShot15s": "One cohesive 15-second vertical 9:16 multi-beat cinematic cooking video prompt in English for Omni Flash 1.2, describing 3 quick visual beats (sizzling ingredient drop -> dramatic pan cooking -> glossy steamy final scoop) with warm kitchen lighting, shallow depth of field, rich natural ASMR audio (oil sizzling, crispy crunch, bubbling sauce, no background music), strictly ending with: 9:16 vertical, photorealistic macro food cinematography, no on-screen text, no watermarks.",
+  "scenes": [
+    {
+      "label": "Scene 1 · 훅 인트로 (6초)",
+      "duration": "6s",
+      "prompt": "Vivid English Veo 3.1 prompt for opening appetizing hook clip (9:16 vertical, warm studio kitchen light, ASMR sound, no text overlay)"
+    },
+    {
+      "label": "Scene 2 · 핵심 조리 액션 (8초)",
+      "duration": "8s",
+      "prompt": "Vivid English Veo 3.1 prompt for dynamic cooking action in pan/pot matching the actual ingredients and steps (9:16 vertical, steam & sizzle ASMR audio, no text overlay)"
+    },
+    {
+      "label": "Scene 3 · 완성 클로즈업 & 한입 (6초)",
+      "duration": "6s",
+      "prompt": "Vivid English Veo 3.1 prompt for glossy finished plating, chopsticks/spoon lift with rising steam (9:16 vertical, crispy/juicy ASMR audio, no text overlay)"
+    }
+  ],
+  "vidsOutline": "Concise Korean Google Vids storyboard timeline (0~6s, 6~14s, 14~20s, 20~22s CookCut PNG ending) with short punchy Korean on-screen subtitle lines ready to paste into Google Vids."
+}`;
+
+  try {
+    const geminiRes = await fetch(
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': serverKey,
+        },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: promptText }] }],
+          generationConfig: {
+            temperature: 0.7,
+            responseMimeType: 'application/json',
+          },
+        }),
+        signal: AbortSignal.timeout(25000),
+      }
+    );
+
+    if (!geminiRes.ok) {
+      console.warn('POST /api/shorts/flow-prompts Gemini error:', geminiRes.status);
+      return res.status(502).json({ message: 'AI 프롬프트 생성에 실패했습니다. 잠시 후 다시 시도해 주세요.' });
+    }
+
+    const data = await geminiRes.json();
+    const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    const parsed = JSON.parse(rawText);
+
+    if (!parsed?.oneShot15s || !Array.isArray(parsed?.scenes) || parsed.scenes.length < 2) {
+      return res.status(502).json({ message: 'AI 응답 형식이 올바르지 않습니다.' });
+    }
+
+    flowPromptRateMap.set(rateKey, prevCount + 1);
+
+    const payload = {
+      dishEn: clampString(parsed.dishEn, 120, title),
+      oneShot15s: clampString(parsed.oneShot15s, 1200, ''),
+      scenes: parsed.scenes.slice(0, 3).map((s, idx) => ({
+        label: clampString(s?.label, 60, `Scene ${idx + 1}`),
+        duration: clampString(s?.duration, 16, '6s'),
+        prompt: clampString(s?.prompt, 900, ''),
+      })),
+      vidsOutline: clampString(parsed.vidsOutline, 1500, ''),
+    };
+
+    cacheRef
+      .set({
+        ...payload,
+        title,
+        createdAt: new Date().toISOString(),
+        expiresAt: Date.now() + FLOW_PROMPT_CACHE_TTL_MS,
+      })
+      .catch(() => {});
+
+    return res.json({ ...payload, cached: false });
+  } catch (err) {
+    console.error('POST /api/shorts/flow-prompts error:', err?.message || err);
+    return res.status(500).json({ message: '프롬프트 생성 중 오류가 발생했습니다.' });
+  }
+});
+
 // Dynamic XML Sitemap (auto-includes all public community posts & cached YouTube recipes)
 app.get('/sitemap.xml', async (_req, res) => {
   const now = Date.now();

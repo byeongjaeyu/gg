@@ -6107,7 +6107,7 @@ body {
 
 .shorts-kit-tabs {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
   padding: 0 22px 12px;
   border-bottom: 1px solid #efe4d8;
@@ -6124,7 +6124,7 @@ body {
   border: 1px solid var(--border);
   background: #faf6f1;
   color: var(--text-muted);
-  font-size: 0.84rem;
+  font-size: 0.82rem;
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
@@ -6187,6 +6187,90 @@ body {
   justify-content: space-between;
   gap: 10px;
   font-size: 0.86rem;
+}
+
+.shorts-flow-banner {
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, #fff5eb 0%, #faf3ea 100%);
+  border: 1px solid #f2cfb8;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.shorts-flow-banner-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.shorts-flow-banner-top strong {
+  font-size: 0.92rem;
+  color: #2a1d15;
+}
+
+.shorts-flow-banner p {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: #5f4c42;
+}
+
+.shorts-flow-launch-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.shorts-flow-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  background: #e9f9ef;
+  color: #18794e;
+}
+
+.shorts-flow-badge.default {
+  background: #f2e8dc;
+  color: #6b564a;
+}
+
+.shorts-flow-scene-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.shorts-flow-scene-card {
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid #eadcd0;
+  background: #fffcf9;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.shorts-flow-prompt-text {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #faf6f1;
+  border: 1px solid #eee1d4;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.78rem;
+  line-height: 1.55;
+  color: #352720;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .shorts-kit-actions {
@@ -6253,18 +6337,15 @@ body {
   }
 
   .shorts-kit-tabs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     padding: 0 14px 10px;
     gap: 6px;
   }
 
   .shorts-kit-tab {
-    font-size: 0.76rem;
-    padding: 9px 4px;
-    gap: 4px;
-  }
-
-  .shorts-kit-tab svg {
-    display: none;
+    font-size: 0.78rem;
+    padding: 9px 8px;
+    gap: 5px;
   }
 
   .shorts-canvas-preview {
