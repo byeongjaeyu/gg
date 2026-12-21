@@ -1516,7 +1516,36 @@ a {
   }
 
   .cooking-toolbar-inner {
-    padding: 10px 14px;
+    padding: 8px 14px;
+    flex-wrap: wrap;
+    gap: 8px 10px;
+  }
+
+  .cooking-toolbar-inner > .btn {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .cooking-toolbar-title {
+    min-width: 120px;
+    flex: 1 1 auto;
+  }
+
+  .toolbar-progress {
+    white-space: nowrap;
+  }
+
+  .cooking-toolbar-actions {
+    width: 100%;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .cooking-toolbar-actions .btn {
+    white-space: nowrap;
+    flex-shrink: 0;
+    padding: 7px 11px;
+    font-size: 0.78rem;
   }
 }
 
