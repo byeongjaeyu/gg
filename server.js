@@ -3504,18 +3504,500 @@ app.post('/api/admin/coupang/test', async (req, res) => {
   }
 });
 
+// ============================================================================
+// SEO, DYNAMIC OPEN GRAPH, JSON-LD RECIPE SCHEMA & SITEMAP.XML
+// ============================================================================
+const SITE_ORIGIN = String(process.env.SITE_ORIGIN || 'https://cook.heesoo.online').replace(/\/+$/, '');
+const DEFAULT_OG_IMAGE = `${SITE_ORIGIN}/og-image.png`;
+const SITEMAP_CACHE_TTL_MS = 10 * 60 * 1000;
+let cachedSitemapXml = '';
+let cachedSitemapAt = 0;
+
+function escapeHtmlAttr(raw) {
+  return String(raw ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function escapeXml(raw) {
+  return String(raw ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function safeJsonLd(obj) {
+  return JSON.stringify(obj).replace(/</g, '\\u003c').replace(/-->/g, '--\\>');
+}
+
+function formatRecipeIngredientsForLd(ingredients) {
+  if (!Array.isArray(ingredients)) return [];
+  return ingredients
+    .slice(0, 40)
+    .map((ing) => {
+      const name = String(ing?.name || '').trim();
+      const amount = ing?.amount !== null && ing?.amount !== undefined && ing?.amount !== '' ? String(ing.amount) : '';
+      const unit = String(ing?.unit || '').trim();
+      const qty = `${amount}${unit}`.trim();
+      return qty ? `${name} ${qty}` : name;
+    })
+    .filter(Boolean);
+}
+
+function formatRecipeStepsForLd(steps) {
+  if (!Array.isArray(steps)) return [];
+  return steps
+    .slice(0, 30)
+    .map((s, idx) => ({
+      '@type': 'HowToStep',
+      position: Number(s?.order || idx + 1),
+      name: String(s?.title || `${idx + 1}단계`).trim(),
+      text: String(s?.instruction || s?.title || '').trim(),
+    }))
+    .filter((s) => s.text);
+}
+
+function buildSeoHeadMarkup({
+  title,
+  description,
+  keywords,
+  canonicalUrl,
+  robots = 'index, follow, max-image-preview:large',
+  ogType = 'website',
+  ogImage = DEFAULT_OG_IMAGE,
+  ogImageWidth = 1200,
+  ogImageHeight = 630,
+  ogImageAlt = '쿡컷 CookCut 실전 요리 모드 미리보기',
+  jsonLd = null,
+}) {
+  const googleVer = String(process.env.GOOGLE_SITE_VERIFICATION || '').trim();
+  const naverVer = String(process.env.NAVER_SITE_VERIFICATION || '').trim();
+
+  const lines = [
+    `<title>${escapeHtmlAttr(title)}</title>`,
+    `<meta name="description" content="${escapeHtmlAttr(description)}" />`,
+    keywords ? `<meta name="keywords" content="${escapeHtmlAttr(keywords)}" />` : '',
+    `<meta name="author" content="쿡컷 CookCut" />`,
+    `<meta name="robots" content="${escapeHtmlAttr(robots)}" />`,
+    `<link rel="canonical" href="${escapeHtmlAttr(canonicalUrl)}" />`,
+    googleVer ? `<meta name="google-site-verification" content="${escapeHtmlAttr(googleVer)}" />` : '',
+    naverVer ? `<meta name="naver-site-verification" content="${escapeHtmlAttr(naverVer)}" />` : '',
+    `<meta property="og:type" content="${escapeHtmlAttr(ogType)}" />`,
+    `<meta property="og:site_name" content="쿡컷 CookCut" />`,
+    `<meta property="og:locale" content="ko_KR" />`,
+    `<meta property="og:title" content="${escapeHtmlAttr(title)}" />`,
+    `<meta property="og:description" content="${escapeHtmlAttr(description)}" />`,
+    `<meta property="og:url" content="${escapeHtmlAttr(canonicalUrl)}" />`,
+    `<meta property="og:image" content="${escapeHtmlAttr(ogImage)}" />`,
+    ogImageWidth ? `<meta property="og:image:width" content="${escapeHtmlAttr(ogImageWidth)}" />` : '',
+    ogImageHeight ? `<meta property="og:image:height" content="${escapeHtmlAttr(ogImageHeight)}" />` : '',
+    `<meta property="og:image:alt" content="${escapeHtmlAttr(ogImageAlt)}" />`,
+    `<meta name="twitter:card" content="summary_large_image" />`,
+    `<meta name="twitter:title" content="${escapeHtmlAttr(title)}" />`,
+    `<meta name="twitter:description" content="${escapeHtmlAttr(description)}" />`,
+    `<meta name="twitter:image" content="${escapeHtmlAttr(ogImage)}" />`,
+    jsonLd ? `<script type="application/ld+json">${safeJsonLd(jsonLd)}</script>` : '',
+  ].filter(Boolean);
+
+  return lines.join('\n    ');
+}
+
+function buildDefaultHomeJsonLd() {
+  return {
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': 'WebSite',
+        name: '쿡컷 CookCut',
+        alternateName: ['CookCut', '쿡컷'],
+        url: `${SITE_ORIGIN}/`,
+        inLanguage: 'ko-KR',
+        description:
+          '유튜브 요리 영상 잡담 컷! 인분 자동 계량표, 장보기 체크리스트, 1줄 조리 순서와 원클릭 타이머를 제공하는 실전 요리 모드 웹앱.',
+      },
+      {
+        '@type': 'WebApplication',
+        name: '쿡컷 CookCut',
+        url: `${SITE_ORIGIN}/`,
+        applicationCategory: 'FoodAndDrinkApplication',
+        operatingSystem: 'Web, iOS, Android',
+        inLanguage: 'ko-KR',
+        image: DEFAULT_OG_IMAGE,
+        offers: {
+          '@type': 'Offer',
+          price: '0',
+          priceCurrency: 'KRW',
+        },
+      },
+    ],
+  };
+}
+
+async function resolveSeoForRequest(req) {
+  const pathname = req.path || '/';
+  const tab = typeof req.query?.tab === 'string' ? req.query.tab : '';
+
+  // 1. Private / utility routes: noindex
+  if (pathname.startsWith('/admin') || pathname.startsWith('/payment')) {
+    return {
+      noIndexHeader: true,
+      markup: buildSeoHeadMarkup({
+        title: pathname.startsWith('/admin')
+          ? 'CookCut Admin — 쿡컷 관리자 콘솔'
+          : '결제 처리 중 — 쿡컷 CookCut',
+        description: '쿡컷 서비스 관리 및 결제 처리 페이지입니다.',
+        canonicalUrl: `${SITE_ORIGIN}${pathname}`,
+        robots: 'noindex, nofollow',
+      }),
+    };
+  }
+
+  // 2. YouTube AI Recipe Deep Link: /r/:videoId
+  const recipeMatch = pathname.match(/^\/r\/([a-zA-Z0-9_-]{6,32})\/?$/);
+  if (recipeMatch) {
+    const videoId = recipeMatch[1];
+    try {
+      const snap = await db.collection('recipes').doc(videoId).get();
+      if (snap.exists) {
+        const r = snap.data() || {};
+        const servings = Number(r.baseServings || 2);
+        const prepMins = Math.max(1, Number(r.prepMinutes || 15));
+        const ingNames = Array.isArray(r.ingredients)
+          ? r.ingredients
+              .slice(0, 6)
+              .map((i) => i?.name)
+              .filter(Boolean)
+              .join(', ')
+          : '';
+        const title = `${r.title} 레시피 (${servings}인분 · 약 ${prepMins}분) — 쿡컷 CookCut`;
+        const desc = clampString(
+          `${r.summary || ''} ${ingNames ? `주요 재료: ${ingNames}. ` : ''}인분 자동 계량표와 원터치 요리 타이머로 바로 따라 하세요.`,
+          160,
+          '인분 자동 계량표와 원터치 요리 타이머로 바로 따라 하는 실전 요리 레시피.'
+        );
+        const image =
+          (typeof r.thumbnailUrl === 'string' && r.thumbnailUrl.startsWith('https://')
+            ? r.thumbnailUrl
+            : '') ||
+          (/^[a-zA-Z0-9_-]{11}$/.test(videoId)
+            ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`
+            : DEFAULT_OG_IMAGE);
+        const canonicalUrl = `${SITE_ORIGIN}/r/${videoId}`;
+        const recipeLd = {
+          '@context': 'https://schema.org',
+          '@type': 'Recipe',
+          name: r.title,
+          description: r.summary || desc,
+          image: [image],
+          author: {
+            '@type': 'Person',
+            name: r.channelName || '쿡컷 CookCut',
+          },
+          datePublished: r.createdAt || undefined,
+          prepTime: `PT${prepMins}M`,
+          totalTime: `PT${prepMins}M`,
+          recipeYield: `${servings}인분`,
+          recipeCategory: r.category || '요리',
+          recipeCuisine: 'Korean',
+          keywords: [r.title, r.category, r.channelName, '레시피', '쿡컷'].filter(Boolean).join(', '),
+          recipeIngredient: formatRecipeIngredientsForLd(r.ingredients),
+          recipeInstructions: formatRecipeStepsForLd(r.steps),
+          url: canonicalUrl,
+          video:
+            r.youtubeUrl && /^[a-zA-Z0-9_-]{11}$/.test(videoId)
+              ? {
+                  '@type': 'VideoObject',
+                  name: r.title,
+                  description: r.summary || r.title,
+                  thumbnailUrl: [image],
+                  contentUrl: r.youtubeUrl,
+                  embedUrl: `https://www.youtube.com/embed/${videoId}`,
+                  uploadDate: r.createdAt || new Date().toISOString(),
+                }
+              : undefined,
+        };
+
+        return {
+          noIndexHeader: false,
+          markup: buildSeoHeadMarkup({
+            title,
+            description: desc,
+            keywords: `${r.title}, ${r.title} 레시피, ${r.category || '요리'}, ${ingNames}, 쿡컷`,
+            canonicalUrl,
+            ogType: 'article',
+            ogImage: image,
+            ogImageWidth: image === DEFAULT_OG_IMAGE ? 1200 : 480,
+            ogImageHeight: image === DEFAULT_OG_IMAGE ? 630 : 360,
+            ogImageAlt: `${r.title} 요리 미리보기`,
+            jsonLd: recipeLd,
+          }),
+        };
+      }
+    } catch (err) {
+      console.warn('SEO /r/:videoId lookup failed:', err?.message || err);
+    }
+  }
+
+  // 3. Community Recipe Post Deep Link: /c/:postId
+  const postMatch = pathname.match(/^\/c\/([a-zA-Z0-9_-]{4,80})\/?$/);
+  if (postMatch) {
+    const postId = postMatch[1];
+    try {
+      let post = null;
+      const snap = await db.collection('communityPosts').doc(postId).get();
+      if (snap.exists) {
+        post = snap.data();
+      } else {
+        post = SEED_COMMUNITY_POSTS.find((p) => p.id === postId) || null;
+      }
+
+      if (post) {
+        const servings = Number(post.baseServings || 2);
+        const prepMins = Math.max(1, Number(post.prepMinutes || 15));
+        const ingNames = Array.isArray(post.ingredients)
+          ? post.ingredients
+              .slice(0, 6)
+              .map((i) => i?.name)
+              .filter(Boolean)
+              .join(', ')
+          : '';
+        const title = `${post.title} — ${post.authorName || '쿡컷 셰프'}의 실전 레시피 | 쿡컷 CookCut`;
+        const desc = clampString(
+          `${post.summary || ''} (${servings}인분 · 약 ${prepMins}분) ${ingNames ? `재료: ${ingNames}. ` : ''}원터치 요리 모드와 타이머로 따라 해보세요.`,
+          160,
+          '원터치 요리 모드와 인분 자동 계량으로 바로 따라 하는 커뮤니티 실전 레시피.'
+        );
+        const image =
+          typeof post.coverImageUrl === 'string' && post.coverImageUrl.startsWith('https://')
+            ? post.coverImageUrl
+            : DEFAULT_OG_IMAGE;
+        const canonicalUrl = `${SITE_ORIGIN}/c/${postId}`;
+        const recipeLd = {
+          '@context': 'https://schema.org',
+          '@type': 'Recipe',
+          name: post.title,
+          description: post.summary || desc,
+          image: [image],
+          author: {
+            '@type': 'Person',
+            name: post.authorName || '쿡컷 셰프',
+          },
+          datePublished: post.createdAt || undefined,
+          dateModified: post.updatedAt || post.createdAt || undefined,
+          prepTime: `PT${prepMins}M`,
+          totalTime: `PT${prepMins}M`,
+          recipeYield: `${servings}인분`,
+          recipeCategory: post.category || '요리',
+          recipeCuisine: 'Korean',
+          keywords: [post.title, post.category, ...(Array.isArray(post.tags) ? post.tags : []), '쿡컷']
+            .filter(Boolean)
+            .join(', '),
+          recipeIngredient: formatRecipeIngredientsForLd(post.ingredients),
+          recipeInstructions: formatRecipeStepsForLd(post.steps),
+          url: canonicalUrl,
+          interactionStatistic: [
+            {
+              '@type': 'InteractionCounter',
+              interactionType: 'https://schema.org/LikeAction',
+              userInteractionCount: Number(post.likeCount || 0),
+            },
+            {
+              '@type': 'InteractionCounter',
+              interactionType: 'https://schema.org/CommentAction',
+              userInteractionCount: Number(post.commentCount || 0),
+            },
+          ],
+        };
+
+        return {
+          noIndexHeader: false,
+          markup: buildSeoHeadMarkup({
+            title,
+            description: desc,
+            keywords: `${post.title}, ${post.category || '요리'}, ${post.authorName || ''}, ${ingNames}, 쿡컷 레시피`,
+            canonicalUrl,
+            ogType: 'article',
+            ogImage: image,
+            ogImageWidth: image === DEFAULT_OG_IMAGE ? 1200 : undefined,
+            ogImageHeight: image === DEFAULT_OG_IMAGE ? 630 : undefined,
+            ogImageAlt: `${post.title} 레시피 미리보기`,
+            jsonLd: recipeLd,
+          }),
+        };
+      }
+    } catch (err) {
+      console.warn('SEO /c/:postId lookup failed:', err?.message || err);
+    }
+  }
+
+  // 4. Community tab landing (?tab=community)
+  if (tab === 'community') {
+    return {
+      noIndexHeader: false,
+      markup: buildSeoHeadMarkup({
+        title: '커뮤니티 레시피 게시판 — 쿡컷 CookCut',
+        description:
+          '요리 고수들이 공유한 원터치 실전 레시피를 인분 자동 계량과 타이머로 바로 따라 만들고, 마음에 드는 셰프를 팔로우해 보세요.',
+        keywords: '레시피 공유, 자취 요리 레시피, 원터치 레시피, 요리 커뮤니티, 쿡컷',
+        canonicalUrl: `${SITE_ORIGIN}/?tab=community`,
+        jsonLd: buildDefaultHomeJsonLd(),
+      }),
+    };
+  }
+
+  // 5. Default Homepage
+  return {
+    noIndexHeader: false,
+    markup: buildSeoHeadMarkup({
+      title: '쿡컷 CookCut — 유튜브 잡담 컷! 실전 요리 모드 & 내 요리책',
+      description:
+        '유튜브 요리 영상 링크만 넣으면 인분 자동 계량표, 장보기 체크리스트, 1줄 조리 순서와 원클릭 타이머로 바꿔주는 실전 요리 모드.',
+      keywords:
+        '쿡컷, CookCut, 유튜브 요리 레시피, 레시피 정리, 인분 계량기, 요리 타이머, 자취 요리, 장보기 체크리스트, 레시피 공유',
+      canonicalUrl: `${SITE_ORIGIN}/`,
+      jsonLd: buildDefaultHomeJsonLd(),
+    }),
+  };
+}
+
+// Dynamic XML Sitemap (auto-includes all public community posts & cached YouTube recipes)
+app.get('/sitemap.xml', async (_req, res) => {
+  const now = Date.now();
+  if (cachedSitemapXml && now - cachedSitemapAt < SITEMAP_CACHE_TTL_MS) {
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=600');
+    return res.send(cachedSitemapXml);
+  }
+
+  try {
+    const [postsSnap, recipesSnap] = await Promise.all([
+      db.collection('communityPosts').limit(500).get(),
+      db.collection('recipes').limit(500).get(),
+    ]);
+
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const urls = [
+      { loc: `${SITE_ORIGIN}/`, lastmod: todayIso, changefreq: 'daily', priority: '1.0' },
+      { loc: `${SITE_ORIGIN}/?tab=community`, lastmod: todayIso, changefreq: 'daily', priority: '0.9' },
+    ];
+
+    const seenPostIds = new Set();
+    postsSnap.docs.forEach((d) => {
+      const p = d.data() || {};
+      const id = String(p.id || d.id || '').trim();
+      if (!id || seenPostIds.has(id)) return;
+      seenPostIds.add(id);
+      urls.push({
+        loc: `${SITE_ORIGIN}/c/${encodeURIComponent(id)}`,
+        lastmod: String(p.updatedAt || p.createdAt || todayIso).slice(0, 10),
+        changefreq: 'weekly',
+        priority: '0.8',
+      });
+    });
+
+    if (seenPostIds.size === 0) {
+      SEED_COMMUNITY_POSTS.forEach((p) => {
+        urls.push({
+          loc: `${SITE_ORIGIN}/c/${encodeURIComponent(p.id)}`,
+          lastmod: String(p.updatedAt || p.createdAt || todayIso).slice(0, 10),
+          changefreq: 'weekly',
+          priority: '0.8',
+        });
+      });
+    }
+
+    const seenVideoIds = new Set();
+    recipesSnap.docs.forEach((d) => {
+      const r = d.data() || {};
+      const vid = String(r.videoId || d.id || '').trim();
+      if (!vid || seenVideoIds.has(vid)) return;
+      seenVideoIds.add(vid);
+      urls.push({
+        loc: `${SITE_ORIGIN}/r/${encodeURIComponent(vid)}`,
+        lastmod: String(r.updatedAt || r.createdAt || todayIso).slice(0, 10),
+        changefreq: 'weekly',
+        priority: '0.8',
+      });
+    });
+
+    const xml =
+      `<?xml version="1.0" encoding="UTF-8"?>\n` +
+      `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+      urls
+        .map(
+          (u) =>
+            `  <url>\n` +
+            `    <loc>${escapeXml(u.loc)}</loc>\n` +
+            `    <lastmod>${escapeXml(u.lastmod)}</lastmod>\n` +
+            `    <changefreq>${escapeXml(u.changefreq)}</changefreq>\n` +
+            `    <priority>${escapeXml(u.priority)}</priority>\n` +
+            `  </url>`
+        )
+        .join('\n') +
+      `\n</urlset>\n`;
+
+    cachedSitemapXml = xml;
+    cachedSitemapAt = now;
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=600');
+    return res.send(xml);
+  } catch (err) {
+    console.error('GET /sitemap.xml error:', err?.message || err);
+    const fallbackXml =
+      `<?xml version="1.0" encoding="UTF-8"?>\n` +
+      `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+      `  <url><loc>${SITE_ORIGIN}/</loc><changefreq>daily</changefreq><priority>1.0</priority></url>\n` +
+      `</urlset>\n`;
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    return res.send(fallbackXml);
+  }
+});
+
 const distDir = path.join(__dirname, 'dist');
 if (fs.existsSync(distDir)) {
+  const indexHtmlPath = path.join(distDir, 'index.html');
+  const indexHtmlTemplate = fs.existsSync(indexHtmlPath)
+    ? fs.readFileSync(indexHtmlPath, 'utf8')
+    : '';
+
   app.use((req, res, next) => {
     if (req.path === '/sw.js' || req.path === '/manifest.webmanifest') {
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    } else if (req.path === '/robots.txt') {
+      res.setHeader('Cache-Control', 'public, max-age=3600');
     }
     next();
   });
-  app.use(express.static(distDir));
-  app.use((req, res, next) => {
+
+  // index: false ensures '/', '/r/:videoId', '/c/:postId', '/admin' all get dynamic SEO meta & JSON-LD
+  app.use(express.static(distDir, { index: false }));
+
+  app.use(async (req, res, next) => {
     if (req.method === 'GET' && !req.path.startsWith('/api/')) {
-      return res.sendFile(path.join(distDir, 'index.html'));
+      try {
+        const seo = await resolveSeoForRequest(req);
+        if (seo.noIndexHeader) {
+          res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+        }
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+        if (indexHtmlTemplate.includes('<!-- SEO_HEAD_START -->')) {
+          const html = indexHtmlTemplate.replace(
+            /<!-- SEO_HEAD_START -->[\s\S]*?<!-- SEO_HEAD_END -->/,
+            `<!-- SEO_HEAD_START -->\n    ${seo.markup}\n    <!-- SEO_HEAD_END -->`
+          );
+          return res.send(html);
+        }
+        return res.sendFile(indexHtmlPath);
+      } catch (err) {
+        console.error('Dynamic SEO render fallback:', err?.message || err);
+        return res.sendFile(indexHtmlPath);
+      }
     }
     return next();
   });

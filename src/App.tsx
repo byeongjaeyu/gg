@@ -164,6 +164,53 @@ export function App() {
     }
   }, []);
 
+  // Sync dynamic SEO title, meta description, and canonical URL across SPA views
+  useEffect(() => {
+    const origin = 'https://cook.heesoo.online';
+    let title = '쿡컷 CookCut — 유튜브 잡담 컷! 실전 요리 모드 & 내 요리책';
+    let description =
+      '유튜브 요리 영상 링크만 넣으면 인분 자동 계량표, 장보기 체크리스트, 1줄 조리 순서와 원클릭 타이머로 바꿔주는 실전 요리 모드.';
+    let canonical = `${origin}/`;
+
+    if (isAdminRoute) {
+      title = 'CookCut Admin — 쿡컷 관리자 콘솔';
+      description = '쿡컷 서비스 관리 콘솔';
+      canonical = `${origin}/admin`;
+    } else if (playingCommunityPost) {
+      title = `${playingCommunityPost.title} — ${playingCommunityPost.authorName}의 레시피 | 쿡컷 CookCut`;
+      description =
+        playingCommunityPost.summary ||
+        `${playingCommunityPost.baseServings}인분 · 약 ${playingCommunityPost.prepMinutes}분 원터치 요리 모드`;
+      canonical = `${origin}/c/${playingCommunityPost.id}`;
+    } else if (selectedRecipe) {
+      title = `${selectedRecipe.title} 레시피 (${selectedRecipe.baseServings}인분 · 약 ${selectedRecipe.prepMinutes}분) — 쿡컷 CookCut`;
+      description =
+        selectedRecipe.summary ||
+        '인분 자동 계량표와 원터치 요리 타이머로 바로 따라 하는 실전 요리 모드.';
+      canonical = `${origin}/r/${selectedRecipe.videoId}`;
+    } else if (activePostModal?.initialPost) {
+      const p = activePostModal.initialPost;
+      title = `${p.title} — ${p.authorName}의 실전 레시피 | 쿡컷 CookCut`;
+      description = p.summary || `${p.baseServings}인분 · 약 ${p.prepMinutes}분 실전 레시피`;
+      canonical = `${origin}/c/${p.id}`;
+    } else if (activeTab === 'community') {
+      title = '커뮤니티 레시피 게시판 — 쿡컷 CookCut';
+      description =
+        '요리 고수들이 공유한 원터치 실전 레시피를 인분 자동 계량과 타이머로 바로 따라 만들어 보세요.';
+      canonical = `${origin}/?tab=community`;
+    } else if (activeTab === 'cookbook') {
+      title = '내 요리책 — 쿡컷 CookCut';
+      description = '저장해 둔 실전 요리 모드 레시피, 나만의 인분 설정과 요리 메모를 한곳에서 관리하세요.';
+      canonical = `${origin}/?tab=cookbook`;
+    }
+
+    document.title = title;
+    const descEl = document.querySelector('meta[name="description"]');
+    if (descEl) descEl.setAttribute('content', description);
+    const canonEl = document.querySelector('link[rel="canonical"]');
+    if (canonEl) canonEl.setAttribute('href', canonical);
+  }, [isAdminRoute, selectedRecipe, playingCommunityPost, activePostModal, activeTab]);
+
   // Support PWA manifest shortcut (?tab=cookbook / ?tab=community), /c/:postId deep link, and Android Share Target
   useEffect(() => {
     const communityMatch = window.location.pathname.match(/^\/c\/([a-zA-Z0-9_-]{3,80})$/);

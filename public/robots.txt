@@ -1,0 +1,19 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /admin
+Disallow: /payment/
+
+User-agent: Yeti
+Allow: /
+Disallow: /api/
+Disallow: /admin
+Disallow: /payment/
+
+User-agent: Googlebot
+Allow: /
+Disallow: /api/
+Disallow: /admin
+Disallow: /payment/
+
+Sitemap: https://cook.heesoo.online/sitemap.xml
