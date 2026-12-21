@@ -622,6 +622,32 @@ app.get('/api/payments/config', (_req, res) => {
   });
 });
 
+const ADMIN_EMAILS = new Set(
+  (process.env.ADMIN_EMAILS || 'ybj121725@gmail.com')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean)
+);
+
+function isAdminToken(decodedToken) {
+  const email = typeof decodedToken?.email === 'string' ? decodedToken.email.trim().toLowerCase() : '';
+  return Boolean(email && decodedToken?.email_verified !== false && ADMIN_EMAILS.has(email));
+}
+
+async function verifyAdminUser(req) {
+  const authResult = await verifyFirebaseUser(req);
+  if (!authResult.ok) return authResult;
+  if (!isAdminToken(authResult.user)) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'ADMIN_REQUIRED',
+      message: '관리자 계정으로 로그인해야 접근할 수 있습니다.',
+    };
+  }
+  return authResult;
+}
+
 app.get('/api/wallet', async (req, res) => {
   const authResult = await verifyFirebaseUser(req);
   if (!authResult.ok) {
@@ -632,7 +658,11 @@ app.get('/api/wallet', async (req, res) => {
   }
   try {
     const wallet = await getUserWalletSnapshot(authResult.user.uid);
-    res.json({ wallet, isLive: IS_TOSS_LIVE });
+    res.json({
+      wallet,
+      isLive: IS_TOSS_LIVE,
+      isAdmin: isAdminToken(authResult.user),
+    });
   } catch (err) {
     console.error('GET /api/wallet error:', err);
     res.status(500).json({ message: '지갑 정보를 불러오지 못했습니다.' });
@@ -2391,6 +2421,611 @@ app.post('/api/users/:uid/follow', async (req, res) => {
   } catch (err) {
     console.error('POST /api/users/:uid/follow error:', err);
     res.status(500).json({ message: '팔로우 처리에 실패했습니다.' });
+  }
+});
+
+// ============================================================================
+// USER CONTENT REPORTING (POSTS & COMMENTS)
+// ============================================================================
+const REPORT_REASONS = [
+  '스팸 / 광고성 게시물',
+  '욕설 / 비하 / 혐오 표현',
+  '요리와 무관한 콘텐츠',
+  '저작권 / 도용 의심',
+  '기타',
+];
+
+app.post('/api/community/reports', async (req, res) => {
+  const authResult = await verifyFirebaseUser(req);
+  if (!authResult.ok) {
+    return res.status(authResult.status).json({ code: authResult.code, message: authResult.message });
+  }
+
+  const targetType = req.body?.targetType === 'comment' ? 'comment' : req.body?.targetType === 'post' ? 'post' : '';
+  const targetId = typeof req.body?.targetId === 'string' ? req.body.targetId.trim() : '';
+  const reason = REPORT_REASONS.includes(req.body?.reason) ? req.body.reason : '기타';
+  const detail = clampString(req.body?.detail, 300, '');
+
+  if (!targetType || !targetId || targetId.length > 100) {
+    return res.status(400).json({ message: '신고 대상이 올바르지 않습니다.' });
+  }
+
+  try {
+    const reporterUid = authResult.user.uid;
+    const reporterEmail = authResult.user.email || '';
+
+    // Prevent duplicate OPEN reports from same reporter on same target
+    const existingSnap = await db
+      .collection('communityReports')
+      .where('targetId', '==', targetId)
+      .where('reporterUid', '==', reporterUid)
+      .limit(5)
+      .get();
+    if (existingSnap.docs.some((d) => d.data()?.status === 'OPEN')) {
+      return res.status(409).json({ message: '이미 신고 접수된 항목입니다. 관리자가 확인 중입니다.' });
+    }
+
+    let postId = targetId;
+    let targetTitle = '';
+    let targetSnippet = '';
+    let targetAuthorId = '';
+    let targetAuthorName = '';
+
+    if (targetType === 'post') {
+      const postSnap = await db.collection('communityPosts').doc(targetId).get();
+      if (!postSnap.exists) {
+        return res.status(404).json({ message: '신고할 게시글을 찾을 수 없습니다.' });
+      }
+      const p = postSnap.data() || {};
+      postId = p.id || targetId;
+      targetTitle = String(p.title || '').slice(0, 100);
+      targetSnippet = String(p.summary || '').slice(0, 180);
+      targetAuthorId = String(p.authorId || '');
+      targetAuthorName = String(p.authorName || '');
+    } else {
+      const commentSnap = await db.collection('communityComments').doc(targetId).get();
+      if (!commentSnap.exists) {
+        return res.status(404).json({ message: '신고할 댓글을 찾을 수 없습니다.' });
+      }
+      const c = commentSnap.data() || {};
+      postId = String(c.postId || '');
+      targetTitle = '댓글 신고';
+      targetSnippet = String(c.content || '').slice(0, 200);
+      targetAuthorId = String(c.authorId || '');
+      targetAuthorName = String(c.authorName || '');
+    }
+
+    const reportId = `rep_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const nowIso = new Date().toISOString();
+    const report = {
+      id: reportId,
+      targetType,
+      targetId,
+      postId,
+      targetTitle,
+      targetSnippet,
+      targetAuthorId,
+      targetAuthorName,
+      reporterUid,
+      reporterEmail,
+      reason,
+      detail,
+      status: 'OPEN',
+      resolutionNote: '',
+      resolvedBy: '',
+      resolvedAt: '',
+      createdAt: nowIso,
+    };
+
+    await db.collection('communityReports').doc(reportId).set(report);
+    res.status(201).json({ ok: true, reportId, message: '신고가 정상적으로 접수되었습니다.' });
+  } catch (err) {
+    console.error('POST /api/community/reports error:', err);
+    res.status(500).json({ message: '신고 접수 중 오류가 발생했습니다.' });
+  }
+});
+
+// ============================================================================
+// ADMIN CONSOLE API (/api/admin/* — Strictly verified via ADMIN_EMAILS)
+// ============================================================================
+async function writeAdminAuditLog(adminEmail, action, targetId, meta = {}) {
+  try {
+    const logId = `log_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+    await db.collection('adminAuditLogs').doc(logId).set({
+      id: logId,
+      adminEmail,
+      action,
+      targetId,
+      meta,
+      createdAt: new Date().toISOString(),
+    });
+  } catch (err) {
+    console.error('Admin audit log write failed:', err?.message || err);
+  }
+}
+
+async function adminDeleteCommunityPost(postId, adminEmail) {
+  const postRef = db.collection('communityPosts').doc(postId);
+  const postSnap = await postRef.get();
+  if (!postSnap.exists) return { found: false };
+  const postData = postSnap.data() || {};
+
+  // Delete post and decrement author's postCount atomically
+  await db.runTransaction(async (tx) => {
+    const fresh = await tx.get(postRef);
+    if (!fresh.exists) return;
+    tx.delete(postRef);
+    if (postData.authorId) {
+      const profRef = db.collection('userProfiles').doc(postData.authorId);
+      const profSnap = await tx.get(profRef);
+      if (profSnap.exists) {
+        tx.update(profRef, {
+          postCount: Math.max(0, Number(profSnap.data()?.postCount || 0) - 1),
+          updatedAt: new Date().toISOString(),
+        });
+      }
+    }
+  });
+
+  // Resolve any open reports referencing this post
+  const repSnap = await db
+    .collection('communityReports')
+    .where('postId', '==', postId)
+    .limit(50)
+    .get();
+  if (!repSnap.empty) {
+    const batch = db.batch();
+    const nowIso = new Date().toISOString();
+    repSnap.docs.forEach((docSnap) => {
+      if (docSnap.data()?.status === 'OPEN') {
+        batch.update(docSnap.ref, {
+          status: 'RESOLVED',
+          resolvedBy: adminEmail,
+          resolvedAt: nowIso,
+          resolutionNote: '관리자에 의해 게시글 삭제됨',
+        });
+      }
+    });
+    await batch.commit();
+  }
+
+  await writeAdminAuditLog(adminEmail, 'DELETE_POST', postId, {
+    title: postData.title || '',
+    authorId: postData.authorId || '',
+  });
+  return { found: true };
+}
+
+async function adminDeleteCommunityComment(commentId, adminEmail) {
+  const commentRef = db.collection('communityComments').doc(commentId);
+  const commentSnap = await commentRef.get();
+  if (!commentSnap.exists) return { found: false };
+  const cData = commentSnap.data() || {};
+
+  await db.runTransaction(async (tx) => {
+    const fresh = await tx.get(commentRef);
+    if (!fresh.exists) return;
+    tx.delete(commentRef);
+    if (cData.postId) {
+      const postRef = db.collection('communityPosts').doc(cData.postId);
+      const postSnap = await tx.get(postRef);
+      if (postSnap.exists) {
+        tx.update(postRef, {
+          commentCount: Math.max(0, Number(postSnap.data()?.commentCount || 0) - 1),
+        });
+      }
+    }
+  });
+
+  const repSnap = await db
+    .collection('communityReports')
+    .where('targetId', '==', commentId)
+    .limit(30)
+    .get();
+  if (!repSnap.empty) {
+    const batch = db.batch();
+    const nowIso = new Date().toISOString();
+    repSnap.docs.forEach((docSnap) => {
+      if (docSnap.data()?.status === 'OPEN') {
+        batch.update(docSnap.ref, {
+          status: 'RESOLVED',
+          resolvedBy: adminEmail,
+          resolvedAt: nowIso,
+          resolutionNote: '관리자에 의해 댓글 삭제됨',
+        });
+      }
+    });
+    await batch.commit();
+  }
+
+  await writeAdminAuditLog(adminEmail, 'DELETE_COMMENT', commentId, {
+    postId: cData.postId || '',
+    authorId: cData.authorId || '',
+  });
+  return { found: true };
+}
+
+app.get('/api/admin/overview', async (req, res) => {
+  const authResult = await verifyAdminUser(req);
+  if (!authResult.ok) {
+    return res.status(authResult.status).json({ code: authResult.code, message: authResult.message });
+  }
+
+  try {
+    const [ordersSnap, walletsSnap, postsSnap, reportsSnap, recipesSnap, profilesSnap, dailyQuota] =
+      await Promise.all([
+        db.collection('paymentOrders').limit(300).get(),
+        db.collection('userWallets').limit(300).get(),
+        db.collection('communityPosts').limit(300).get(),
+        db.collection('communityReports').limit(300).get(),
+        db.collection('recipes').limit(300).get(),
+        db.collection('userProfiles').limit(300).get(),
+        getDailyQuotaSnapshot(),
+      ]);
+
+    const orders = ordersSnap.docs.map((d) => d.data()).filter(Boolean);
+    const doneOrders = orders.filter((o) => o.status === 'DONE');
+    const liveRevenueKrw = doneOrders
+      .filter((o) => o.isLive)
+      .reduce((acc, o) => acc + Number(o.amount || 0), 0);
+    const testRevenueKrw = doneOrders
+      .filter((o) => !o.isLive)
+      .reduce((acc, o) => acc + Number(o.amount || 0), 0);
+    const totalCreditsSold = doneOrders.reduce((acc, o) => acc + Number(o.credits || 0), 0);
+
+    const reports = reportsSnap.docs.map((d) => d.data()).filter(Boolean);
+    const openReportsCount = reports.filter((r) => r.status === 'OPEN').length;
+
+    const wallets = walletsSnap.docs.map((d) => d.data()).filter(Boolean);
+    const totalRemainingCredits = wallets.reduce((acc, w) => acc + Number(w.credits || 0), 0);
+
+    res.json({
+      adminEmail: authResult.user.email,
+      isTossLive: IS_TOSS_LIVE,
+      stats: {
+        liveRevenueKrw,
+        testRevenueKrw,
+        totalPaidOrders: doneOrders.length,
+        totalOrdersCount: orders.length,
+        totalCreditsSold,
+        totalRemainingCredits,
+        totalCommunityPosts: postsSnap.size,
+        totalCachedRecipes: recipesSnap.size,
+        totalProfiles: profilesSnap.size,
+        openReportsCount,
+        totalReportsCount: reports.length,
+      },
+      dailyQuota,
+    });
+  } catch (err) {
+    console.error('GET /api/admin/overview error:', err);
+    res.status(500).json({ message: '관리자 통계를 불러오지 못했습니다.' });
+  }
+});
+
+app.get('/api/admin/reports', async (req, res) => {
+  const authResult = await verifyAdminUser(req);
+  if (!authResult.ok) {
+    return res.status(authResult.status).json({ code: authResult.code, message: authResult.message });
+  }
+  const statusFilter = typeof req.query.status === 'string' ? req.query.status.toUpperCase() : 'ALL';
+
+  try {
+    const snap = await db.collection('communityReports').limit(200).get();
+    let reports = snap.docs.map((d) => d.data()).filter(Boolean);
+    if (['OPEN', 'RESOLVED', 'DISMISSED'].includes(statusFilter)) {
+      reports = reports.filter((r) => r.status === statusFilter);
+    }
+    reports.sort((a, b) => {
+      if (a.status === 'OPEN' && b.status !== 'OPEN') return -1;
+      if (a.status !== 'OPEN' && b.status === 'OPEN') return 1;
+      return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+    });
+    res.json({ reports });
+  } catch (err) {
+    console.error('GET /api/admin/reports error:', err);
+    res.status(500).json({ message: '신고 내역을 불러오지 못했습니다.' });
+  }
+});
+
+app.patch('/api/admin/reports/:reportId', async (req, res) => {
+  const authResult = await verifyAdminUser(req);
+  if (!authResult.ok) {
+    return res.status(authResult.status).json({ code: authResult.code, message: authResult.message });
+  }
+
+  const reportId = String(req.params.reportId || '').trim();
+  const action = String(req.body?.action || '').trim(); // 'resolve' | 'dismiss' | 'resolve_and_delete'
+  const note = clampString(req.body?.note, 200, '');
+  const adminEmail = authResult.user.email || authResult.user.uid;
+
+  if (!['resolve', 'dismiss', 'resolve_and_delete'].includes(action)) {
+    return res.status(400).json({ message: '올바른 처리 액션이 아닙니다.' });
+  }
+
+  try {
+    const repRef = db.collection('communityReports').doc(reportId);
+    const repSnap = await repRef.get();
+    if (!repSnap.exists) {
+      return res.status(404).json({ message: '신고 내역을 찾을 수 없습니다.' });
+    }
+    const rep = repSnap.data() || {};
+
+    if (action === 'resolve_and_delete') {
+      if (rep.targetType === 'post' && rep.targetId) {
+        await adminDeleteCommunityPost(rep.targetId, adminEmail);
+      } else if (rep.targetType === 'comment' && rep.targetId) {
+        await adminDeleteCommunityComment(rep.targetId, adminEmail);
+      }
+    }
+
+    const nextStatus = action === 'dismiss' ? 'DISMISSED' : 'RESOLVED';
+    const nowIso = new Date().toISOString();
+    await repRef.update({
+      status: nextStatus,
+      resolvedBy: adminEmail,
+      resolvedAt: nowIso,
+      resolutionNote:
+        note ||
+        (action === 'resolve_and_delete'
+          ? '콘텐츠 삭제 및 신고 처리 완료'
+          : action === 'dismiss'
+            ? '문제 없음(기각)'
+            : '검토 완료'),
+    });
+
+    await writeAdminAuditLog(adminEmail, `REPORT_${action.toUpperCase()}`, reportId, {
+      targetType: rep.targetType,
+      targetId: rep.targetId,
+    });
+
+    res.json({ ok: true, status: nextStatus });
+  } catch (err) {
+    console.error('PATCH /api/admin/reports/:reportId error:', err);
+    res.status(500).json({ message: '신고 처리 중 오류가 발생했습니다.' });
+  }
+});
+
+app.get('/api/admin/posts', async (req, res) => {
+  const authResult = await verifyAdminUser(req);
+  if (!authResult.ok) {
+    return res.status(authResult.status).json({ code: authResult.code, message: authResult.message });
+  }
+
+  try {
+    await ensureCommunitySeeded();
+    const [postsSnap, reportsSnap] = await Promise.all([
+      db.collection('communityPosts').limit(200).get(),
+      db.collection('communityReports').where('status', '==', 'OPEN').limit(200).get(),
+    ]);
+
+    const openReportCountByPost = new Map();
+    reportsSnap.docs.forEach((d) => {
+      const pid = String(d.data()?.postId || '');
+      if (pid) openReportCountByPost.set(pid, (openReportCountByPost.get(pid) || 0) + 1);
+    });
+
+    const posts = postsSnap.docs
+      .map((d) => d.data())
+      .filter(Boolean)
+      .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+      .map((p) => ({
+        id: p.id,
+        title: p.title,
+        category: p.category,
+        authorId: p.authorId,
+        authorName: p.authorName,
+        likeCount: Number(p.likeCount || 0),
+        commentCount: Number(p.commentCount || 0),
+        stepCount: Array.isArray(p.steps) ? p.steps.length : 0,
+        openReportCount: openReportCountByPost.get(p.id) || 0,
+        createdAt: p.createdAt,
+      }));
+
+    res.json({ posts });
+  } catch (err) {
+    console.error('GET /api/admin/posts error:', err);
+    res.status(500).json({ message: '게시판 목록을 불러오지 못했습니다.' });
+  }
+});
+
+app.delete('/api/admin/posts/:postId', async (req, res) => {
+  const authResult = await verifyAdminUser(req);
+  if (!authResult.ok) {
+    return res.status(authResult.status).json({ code: authResult.code, message: authResult.message });
+  }
+
+  const postId = String(req.params.postId || '').trim();
+  try {
+    const result = await adminDeleteCommunityPost(postId, authResult.user.email || authResult.user.uid);
+    if (!result.found) {
+      return res.status(404).json({ message: '삭제할 게시글을 찾을 수 없습니다.' });
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('DELETE /api/admin/posts/:postId error:', err);
+    res.status(500).json({ message: '게시글 삭제에 실패했습니다.' });
+  }
+});
+
+app.delete('/api/admin/comments/:commentId', async (req, res) => {
+  const authResult = await verifyAdminUser(req);
+  if (!authResult.ok) {
+    return res.status(authResult.status).json({ code: authResult.code, message: authResult.message });
+  }
+
+  const commentId = String(req.params.commentId || '').trim();
+  try {
+    const result = await adminDeleteCommunityComment(commentId, authResult.user.email || authResult.user.uid);
+    if (!result.found) {
+      return res.status(404).json({ message: '삭제할 댓글을 찾을 수 없습니다.' });
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('DELETE /api/admin/comments/:commentId error:', err);
+    res.status(500).json({ message: '댓글 삭제에 실패했습니다.' });
+  }
+});
+
+app.get('/api/admin/payments', async (req, res) => {
+  const authResult = await verifyAdminUser(req);
+  if (!authResult.ok) {
+    return res.status(authResult.status).json({ code: authResult.code, message: authResult.message });
+  }
+
+  try {
+    const [ordersSnap, walletsSnap, profilesSnap] = await Promise.all([
+      db.collection('paymentOrders').limit(200).get(),
+      db.collection('userWallets').limit(200).get(),
+      db.collection('userProfiles').limit(300).get(),
+    ]);
+
+    const profileMap = new Map();
+    profilesSnap.docs.forEach((d) => {
+      const p = d.data();
+      if (p?.uid) profileMap.set(p.uid, p);
+    });
+
+    const orders = ordersSnap.docs
+      .map((d) => d.data())
+      .filter(Boolean)
+      .sort((a, b) =>
+        String(b.approvedAt || b.createdAt || '').localeCompare(String(a.approvedAt || a.createdAt || ''))
+      )
+      .map((o) => ({
+        orderId: o.orderId,
+        uid: o.uid,
+        email: o.email || '',
+        displayName: o.displayName || profileMap.get(o.uid)?.displayName || '회원',
+        orderName: o.orderName || '',
+        credits: Number(o.credits || 0),
+        amount: Number(o.amount || 0),
+        status: o.status || 'PENDING',
+        method: o.method || '',
+        isLive: Boolean(o.isLive),
+        receiptUrl: o.receiptUrl || '',
+        failMessage: o.failMessage || '',
+        createdAt: o.createdAt || '',
+        approvedAt: o.approvedAt || '',
+      }));
+
+    // Merge user profiles & wallets so admin can also grant credits to any active user
+    const walletByUid = new Map();
+    walletsSnap.docs.forEach((d) => {
+      const w = d.data() || {};
+      const uid = w.uid || d.id;
+      walletByUid.set(uid, {
+        uid,
+        displayName: profileMap.get(uid)?.displayName || '',
+        email: orders.find((o) => o.uid === uid)?.email || '',
+        credits: Number(w.credits || 0),
+        totalPurchased: Number(w.totalPurchased || 0),
+        totalUsed: Number(w.totalUsed || 0),
+        updatedAt: w.updatedAt || '',
+      });
+    });
+
+    const wallets = Array.from(walletByUid.values()).sort(
+      (a, b) => b.credits - a.credits || b.totalPurchased - a.totalPurchased
+    );
+
+    res.json({ orders, wallets, isTossLive: IS_TOSS_LIVE });
+  } catch (err) {
+    console.error('GET /api/admin/payments error:', err);
+    res.status(500).json({ message: '결제 현황을 불러오지 못했습니다.' });
+  }
+});
+
+app.post('/api/admin/wallets/:uid/adjust', async (req, res) => {
+  const authResult = await verifyAdminUser(req);
+  if (!authResult.ok) {
+    return res.status(authResult.status).json({ code: authResult.code, message: authResult.message });
+  }
+
+  const targetUid = String(req.params.uid || '').trim();
+  const delta = Math.round(Number(req.body?.delta));
+  const reason = clampString(req.body?.reason, 120, '관리자 수동 조정');
+
+  if (!targetUid || !Number.isFinite(delta) || delta === 0 || Math.abs(delta) > 1000) {
+    return res.status(400).json({ message: '조정 크레딧은 -1000 ~ +1000 사이의 0이 아닌 정수여야 합니다.' });
+  }
+
+  try {
+    const walletRef = db.collection('userWallets').doc(targetUid);
+    const nextBalance = await db.runTransaction(async (tx) => {
+      const snap = await tx.get(walletRef);
+      const data = snap.exists ? snap.data() || {} : {};
+      const nextCredits = Math.max(0, Number(data.credits || 0) + delta);
+      tx.set(
+        walletRef,
+        {
+          uid: targetUid,
+          credits: nextCredits,
+          totalPurchased: Number(data.totalPurchased || 0),
+          totalUsed: Number(data.totalUsed || 0),
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+      return nextCredits;
+    });
+
+    await writeAdminAuditLog(authResult.user.email || authResult.user.uid, 'ADJUST_CREDITS', targetUid, {
+      delta,
+      nextBalance,
+      reason,
+    });
+
+    res.json({ ok: true, uid: targetUid, credits: nextBalance });
+  } catch (err) {
+    console.error('POST /api/admin/wallets/:uid/adjust error:', err);
+    res.status(500).json({ message: '크레딧 조정에 실패했습니다.' });
+  }
+});
+
+app.get('/api/admin/recipes', async (req, res) => {
+  const authResult = await verifyAdminUser(req);
+  if (!authResult.ok) {
+    return res.status(authResult.status).json({ code: authResult.code, message: authResult.message });
+  }
+  try {
+    const snap = await db.collection('recipes').limit(200).get();
+    const recipes = snap.docs
+      .map((d) => d.data())
+      .filter(Boolean)
+      .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+      .map((r) => ({
+        videoId: r.videoId,
+        title: r.title,
+        channelName: r.channelName,
+        category: r.category,
+        sourceType: r.sourceType,
+        stepCount: Array.isArray(r.steps) ? r.steps.length : 0,
+        createdAt: r.createdAt,
+      }));
+    res.json({ recipes });
+  } catch (err) {
+    console.error('GET /api/admin/recipes error:', err);
+    res.status(500).json({ message: '캐시 레시피 목록을 불러오지 못했습니다.' });
+  }
+});
+
+app.delete('/api/admin/recipes/:videoId', async (req, res) => {
+  const authResult = await verifyAdminUser(req);
+  if (!authResult.ok) {
+    return res.status(authResult.status).json({ code: authResult.code, message: authResult.message });
+  }
+  const videoId = extractYouTubeVideoId(req.params.videoId);
+  if (!videoId) {
+    return res.status(400).json({ message: '올바른 영상 ID가 아닙니다.' });
+  }
+  try {
+    await db.collection('recipes').doc(videoId).delete();
+    await writeAdminAuditLog(authResult.user.email || authResult.user.uid, 'DELETE_CACHED_RECIPE', videoId);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('DELETE /api/admin/recipes/:videoId error:', err);
+    res.status(500).json({ message: '캐시 레시피 삭제에 실패했습니다.' });
   }
 });
 

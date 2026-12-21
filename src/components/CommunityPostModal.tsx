@@ -3,6 +3,7 @@ import type { User } from 'firebase/auth';
 import {
   ChefHat,
   Clock,
+  Flag,
   Loader2,
   MessageCircle,
   Pencil,
@@ -19,6 +20,14 @@ import {
 import type { ChefProfile, CommunityComment, CommunityPost } from '../types';
 import { formatTimerLabel } from '../utils/cooking';
 import { formatRelativeKo } from '../utils/community';
+
+const REPORT_REASONS = [
+  '스팸 / 광고성 게시물',
+  '욕설 / 비하 / 혐오 표현',
+  '요리와 무관한 콘텐츠',
+  '저작권 / 도용 의심',
+  '기타',
+];
 
 interface CommunityPostModalProps {
   postId: string | null;
@@ -53,6 +62,14 @@ export function CommunityPostModal({
   const [busyFollow, setBusyFollow] = useState<boolean>(false);
   const [busyDelete, setBusyDelete] = useState<boolean>(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [reportTarget, setReportTarget] = useState<{
+    targetType: 'post' | 'comment';
+    targetId: string;
+    label: string;
+  } | null>(null);
+  const [reportReason, setReportReason] = useState<string>(REPORT_REASONS[0]);
+  const [reportDetail, setReportDetail] = useState<string>('');
+  const [submittingReport, setSubmittingReport] = useState<boolean>(false);
 
   const loadDetail = useCallback(async () => {
     if (!postId) return;
@@ -265,6 +282,49 @@ export function CommunityPostModal({
       .catch(() => setToast(url));
   };
 
+  const handleStartReport = async (
+    targetType: 'post' | 'comment',
+    targetId: string,
+    label: string
+  ) => {
+    if (!user) {
+      await onRequestSignIn();
+      return;
+    }
+    setReportReason(REPORT_REASONS[0]);
+    setReportDetail('');
+    setReportTarget({ targetType, targetId, label });
+  };
+
+  const handleSubmitReport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || !reportTarget || submittingReport) return;
+    setSubmittingReport(true);
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch('/api/community/reports', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          targetType: reportTarget.targetType,
+          targetId: reportTarget.targetId,
+          reason: reportReason,
+          detail: reportDetail.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      setToast(data.message || (res.ok ? '신고가 접수되었습니다.' : '신고 접수에 실패했습니다.'));
+      if (res.ok || res.status === 409) {
+        setReportTarget(null);
+      }
+    } finally {
+      setSubmittingReport(false);
+    }
+  };
+
   return (
     <div
       className="modal-backdrop credit-modal-backdrop"
@@ -351,25 +411,90 @@ export function CommunityPostModal({
                       </button>
                     </>
                   ) : (
-                    <button
-                      type="button"
-                      className={`comm-follow-btn ${post.viewerFollowingAuthor ? 'is-following' : ''}`}
-                      onClick={() => void handleToggleFollow()}
-                      disabled={busyFollow}
-                    >
-                      {post.viewerFollowingAuthor ? (
-                        <>
-                          <UserCheck size={14} /> 팔로잉
-                        </>
-                      ) : (
-                        <>
-                          <UserPlus size={14} /> 팔로우
-                        </>
-                      )}
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        className={`comm-follow-btn ${post.viewerFollowingAuthor ? 'is-following' : ''}`}
+                        onClick={() => void handleToggleFollow()}
+                        disabled={busyFollow}
+                      >
+                        {post.viewerFollowingAuthor ? (
+                          <>
+                            <UserCheck size={14} /> 팔로잉
+                          </>
+                        ) : (
+                          <>
+                            <UserPlus size={14} /> 팔로우
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn-subtle danger"
+                        onClick={() => void handleStartReport('post', post.id, `게시글: ${post.title}`)}
+                        title="게시글 신고"
+                        aria-label="게시글 신고"
+                      >
+                        <Flag size={14} />
+                      </button>
+                    </>
                   )}
                 </div>
               </div>
+
+              {reportTarget && (
+                <form className="report-inline-card" onSubmit={handleSubmitReport}>
+                  <div className="report-inline-head">
+                    <strong>
+                      <Flag size={14} /> 신고하기 ({reportTarget.label})
+                    </strong>
+                    <button
+                      type="button"
+                      className="icon-btn-subtle"
+                      onClick={() => setReportTarget(null)}
+                      aria-label="신고 취소"
+                    >
+                      <X size={15} />
+                    </button>
+                  </div>
+                  <div className="report-reason-pills">
+                    {REPORT_REASONS.map((r) => (
+                      <button
+                        key={r}
+                        type="button"
+                        className={`report-reason-pill ${reportReason === r ? 'is-active' : ''}`}
+                        onClick={() => setReportReason(r)}
+                      >
+                        {r}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="text"
+                    className="composer-input"
+                    value={reportDetail}
+                    onChange={(e) => setReportDetail(e.target.value)}
+                    placeholder="추가 설명이 있다면 적어주세요 (선택, 최대 300자)"
+                    maxLength={300}
+                  />
+                  <div className="report-inline-actions">
+                    <button
+                      type="button"
+                      className="btn btn-ghost compact"
+                      onClick={() => setReportTarget(null)}
+                    >
+                      취소
+                    </button>
+                    <button
+                      type="submit"
+                      className="btn btn-primary compact"
+                      disabled={submittingReport}
+                    >
+                      {submittingReport ? '접수 중...' : '신고 접수'}
+                    </button>
+                  </div>
+                </form>
+              )}
 
               {post.coverImage && (
                 <div className="post-detail-cover">
@@ -518,6 +643,23 @@ export function CommunityPostModal({
                                 <ThumbsUp size={12} />
                                 <span>{c.likeCount}</span>
                               </button>
+                              {(!user || user.uid !== c.authorId) && (
+                                <button
+                                  type="button"
+                                  className="icon-btn-subtle"
+                                  onClick={() =>
+                                    void handleStartReport(
+                                      'comment',
+                                      c.id,
+                                      `${c.authorName}님의 댓글`
+                                    )
+                                  }
+                                  title="댓글 신고"
+                                  aria-label="댓글 신고"
+                                >
+                                  <Flag size={12} />
+                                </button>
+                              )}
                               {canDelete && (
                                 <button
                                   type="button"

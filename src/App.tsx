@@ -28,6 +28,7 @@ import {
   LogOut,
   MessageSquareText,
   Search,
+  ShieldCheck,
   Sparkles,
   Trash2,
   Utensils,
@@ -64,6 +65,7 @@ import { CommunityBoard } from './components/CommunityBoard';
 import { CommunityComposerModal } from './components/CommunityComposerModal';
 import { CommunityPostModal } from './components/CommunityPostModal';
 import { ChefProfileModal } from './components/ChefProfileModal';
+import { AdminDashboard } from './components/AdminDashboard';
 
 const API_KEY_STORAGE = 'cookcut_gemini_api_key';
 const QUICK_SEARCH_KEYWORDS = ['제육볶음', '김치찌개', '닭도리탕', '알리오 올리오', '된장찌개', '계란볶음밥'];
@@ -84,6 +86,11 @@ interface PaymentResultModalState {
 export function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState<boolean>(false);
+  const [isAdmin, setIsAdmin] = useState<boolean>(false);
+  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.location.pathname === '/admin' || window.location.pathname.startsWith('/admin/');
+  });
   const [authBanner, setAuthBanner] = useState<{
     message: string;
     showBrowserLink: boolean;
@@ -311,10 +318,22 @@ export function App() {
     };
   }, []);
 
-  // Load server-authoritative credit wallet whenever signed-in user changes
+  // Keep /admin route synced with browser back/forward navigation
+  useEffect(() => {
+    const onPopState = () => {
+      setIsAdminRoute(
+        window.location.pathname === '/admin' || window.location.pathname.startsWith('/admin/')
+      );
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  // Load server-authoritative credit wallet + admin flag whenever signed-in user changes
   useEffect(() => {
     if (!user) {
       setWallet(null);
+      setIsAdmin(false);
       return;
     }
     let active = true;
@@ -327,8 +346,9 @@ export function App() {
       )
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (active && data?.wallet) {
-          setWallet(data.wallet as UserWallet);
+        if (active) {
+          if (data?.wallet) setWallet(data.wallet as UserWallet);
+          setIsAdmin(Boolean(data?.isAdmin));
         }
       })
       .catch(() => {});
@@ -782,6 +802,51 @@ export function App() {
     }
   };
 
+  if (isAdminRoute) {
+    return (
+      <>
+        <AdminDashboard
+          user={user}
+          authReady={authReady}
+          onRequestSignIn={handleSignIn}
+          onSignOut={signOutUser}
+          onExitAdmin={() => {
+            setIsAdminRoute(false);
+            window.history.pushState({}, '', '/');
+          }}
+          onOpenPostById={(postId) => setActivePostModal({ postId })}
+        />
+        <CommunityPostModal
+          postId={activePostModal?.postId || null}
+          initialPost={activePostModal?.initialPost || null}
+          user={user}
+          onRequestSignIn={handleSignIn}
+          onClose={() => setActivePostModal(null)}
+          onPlayCookingMode={(post) => {
+            setIsAdminRoute(false);
+            window.history.pushState({}, '', '/');
+            openCommunityCookingMode(post);
+          }}
+          onOpenChefProfile={(uid) => setActiveChefUid(uid)}
+          onEditPost={(post) => {
+            setActivePostModal(null);
+            setEditingPost(post);
+            setComposerOpen(true);
+          }}
+          onMutated={() => setCommunityRefreshNonce((n) => n + 1)}
+        />
+        <ChefProfileModal
+          uid={activeChefUid}
+          user={user}
+          onRequestSignIn={handleSignIn}
+          onClose={() => setActiveChefUid(null)}
+          onSelectPost={(post) => setActivePostModal({ postId: post.id, initialPost: post })}
+          onFollowChanged={() => setCommunityRefreshNonce((n) => n + 1)}
+        />
+      </>
+    );
+  }
+
   return (
     <div className="app-shell">
       {/* Top Global Header */}
@@ -843,6 +908,21 @@ export function App() {
           </nav>
 
           <div className="header-actions">
+            {isAdmin && (
+              <button
+                type="button"
+                className="btn admin-jump-btn compact"
+                onClick={() => {
+                  window.history.pushState({}, '', '/admin');
+                  setIsAdminRoute(true);
+                }}
+                title="관리자 콘솔 (/admin)"
+              >
+                <ShieldCheck size={14} />
+                <span className="hide-mobile">관리자</span>
+              </button>
+            )}
+
             <button
               type="button"
               className="btn credit-pill-btn compact"
