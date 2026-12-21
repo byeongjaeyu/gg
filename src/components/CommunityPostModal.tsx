@@ -15,6 +15,7 @@ import {
   Trash2,
   UserCheck,
   UserPlus,
+  Video,
   X,
 } from 'lucide-react';
 import type { ChefProfile, CommunityComment, CommunityPost } from '../types';
@@ -39,6 +40,7 @@ interface CommunityPostModalProps {
   onOpenChefProfile: (uid: string) => void;
   onEditPost: (post: CommunityPost) => void;
   onMutated: () => void;
+  onOpenShortsKit?: (post: CommunityPost) => void;
 }
 
 export function CommunityPostModal({
@@ -51,6 +53,7 @@ export function CommunityPostModal({
   onOpenChefProfile,
   onEditPost,
   onMutated,
+  onOpenShortsKit,
 }: CommunityPostModalProps) {
   const [post, setPost] = useState<CommunityPost | null>(initialPost || null);
   const [comments, setComments] = useState<CommunityComment[]>([]);
@@ -533,6 +536,16 @@ export function CommunityPostModal({
                   <ThumbsUp size={16} />
                   <span>추천 {post.likeCount}</span>
                 </button>
+                {onOpenShortsKit && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary post-detail-shorts-btn"
+                    onClick={() => onOpenShortsKit(post)}
+                  >
+                    <Video size={15} />
+                    <span>쇼츠 키트</span>
+                  </button>
+                )}
               </div>
 
               {/* Ingredients & Steps Preview */}

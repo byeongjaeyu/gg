@@ -3835,7 +3835,30 @@ async function resolveSeoForRequest(req) {
     }
   }
 
-  // 4. Community tab landing (?tab=community)
+  // 4. Shorts / Reels Link-in-Bio Hub (/shorts)
+  if (pathname === '/shorts' || pathname === '/shorts/') {
+    return {
+      noIndexHeader: false,
+      markup: buildSeoHeadMarkup({
+        title: '쇼츠·릴스 레시피 모아보기 — 쿡컷 CookCut',
+        description:
+          '유튜브 쇼츠·인스타 릴스에서 본 초간단 자취 요리 레시피를 1~4인분 자동 계량, 원터치 타이머, 쿠팡 재료 바로 담기로 지금 바로 요리하세요.',
+        keywords:
+          '쇼츠 레시피, 릴스 레시피, 자취 요리 모음, 10분 요리, 원터치 요리 모드, 쿡컷',
+        canonicalUrl: `${SITE_ORIGIN}/shorts`,
+        jsonLd: {
+          '@context': 'https://schema.org',
+          '@type': 'CollectionPage',
+          name: '쇼츠·릴스 레시피 모아보기 — 쿡컷 CookCut',
+          url: `${SITE_ORIGIN}/shorts`,
+          inLanguage: 'ko-KR',
+          description: '쇼츠·릴스에서 본 실전 요리 레시피 링크 허브',
+        },
+      }),
+    };
+  }
+
+  // 5. Community tab landing (?tab=community)
   if (tab === 'community') {
     return {
       noIndexHeader: false,
@@ -3850,7 +3873,7 @@ async function resolveSeoForRequest(req) {
     };
   }
 
-  // 5. Default Homepage
+  // 6. Default Homepage
   return {
     noIndexHeader: false,
     markup: buildSeoHeadMarkup({
@@ -3864,6 +3887,96 @@ async function resolveSeoForRequest(req) {
     }),
   };
 }
+
+// Unified Shorts / Reels Link-in-Bio Recipe Feed
+app.get('/api/shorts/feed', async (_req, res) => {
+  try {
+    await ensureCommunitySeeded();
+    const [postsSnap, recipesSnap] = await Promise.all([
+      db.collection('communityPosts').limit(60).get(),
+      db.collection('recipes').limit(60).get(),
+    ]);
+
+    const communityItems = postsSnap.docs
+      .map((d) => d.data())
+      .filter((p) => p && p.id && p.title)
+      .map((p) => ({
+        kind: 'community',
+        id: p.id,
+        title: p.title,
+        summary: p.summary || '',
+        category: p.category || '요리',
+        authorName: p.authorName || '쿡컷 셰프',
+        prepMinutes: Number(p.prepMinutes || 15),
+        baseServings: Number(p.baseServings || 2),
+        difficulty: p.difficulty || '쉬움',
+        thumbnailUrl: p.coverImageUrl || '',
+        stepCount: Array.isArray(p.steps) ? p.steps.length : 0,
+        ingredientCount: Array.isArray(p.ingredients) ? p.ingredients.length : 0,
+        likeCount: Number(p.likeCount || 0),
+        commentCount: Number(p.commentCount || 0),
+        sharePath: `/c/${p.id}`,
+        createdAt: p.createdAt || '',
+        post: p,
+      }));
+
+    const youtubeItems = recipesSnap.docs
+      .map((d) => d.data())
+      .filter((r) => r && r.videoId && r.title)
+      .map((r) => ({
+        kind: 'youtube',
+        id: r.videoId,
+        title: r.title,
+        summary: r.summary || '',
+        category: r.category || '요리',
+        authorName: r.channelName || 'YouTube 요리 채널',
+        prepMinutes: Number(r.prepMinutes || 15),
+        baseServings: Number(r.baseServings || 2),
+        difficulty: r.difficulty || '쉬움',
+        thumbnailUrl:
+          r.thumbnailUrl ||
+          (/^[a-zA-Z0-9_-]{11}$/.test(r.videoId)
+            ? `https://i.ytimg.com/vi/${r.videoId}/hqdefault.jpg`
+            : ''),
+        stepCount: Array.isArray(r.steps) ? r.steps.length : 0,
+        ingredientCount: Array.isArray(r.ingredients) ? r.ingredients.length : 0,
+        likeCount: 0,
+        commentCount: 0,
+        sharePath: `/r/${r.videoId}`,
+        createdAt: r.createdAt || '',
+        recipe: r,
+      }));
+
+    const items = [...communityItems, ...youtubeItems].sort((a, b) =>
+      String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+    );
+
+    res.setHeader('Cache-Control', 'public, max-age=60');
+    res.json({ items });
+  } catch (err) {
+    console.error('GET /api/shorts/feed error:', err?.message || err);
+    const fallback = SEED_COMMUNITY_POSTS.map((p) => ({
+      kind: 'community',
+      id: p.id,
+      title: p.title,
+      summary: p.summary,
+      category: p.category,
+      authorName: p.authorName,
+      prepMinutes: p.prepMinutes,
+      baseServings: p.baseServings,
+      difficulty: p.difficulty,
+      thumbnailUrl: p.coverImageUrl || '',
+      stepCount: p.steps.length,
+      ingredientCount: p.ingredients.length,
+      likeCount: p.likeCount,
+      commentCount: p.commentCount,
+      sharePath: `/c/${p.id}`,
+      createdAt: p.createdAt,
+      post: p,
+    }));
+    res.json({ items: fallback });
+  }
+});
 
 // Dynamic XML Sitemap (auto-includes all public community posts & cached YouTube recipes)
 app.get('/sitemap.xml', async (_req, res) => {
@@ -3883,6 +3996,7 @@ app.get('/sitemap.xml', async (_req, res) => {
     const todayIso = new Date().toISOString().slice(0, 10);
     const urls = [
       { loc: `${SITE_ORIGIN}/`, lastmod: todayIso, changefreq: 'daily', priority: '1.0' },
+      { loc: `${SITE_ORIGIN}/shorts`, lastmod: todayIso, changefreq: 'daily', priority: '0.95' },
       { loc: `${SITE_ORIGIN}/?tab=community`, lastmod: todayIso, changefreq: 'daily', priority: '0.9' },
     ];
 

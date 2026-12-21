@@ -66,6 +66,8 @@ import { CommunityComposerModal } from './components/CommunityComposerModal';
 import { CommunityPostModal } from './components/CommunityPostModal';
 import { ChefProfileModal } from './components/ChefProfileModal';
 import { AdminDashboard } from './components/AdminDashboard';
+import { ShortsLinkHub } from './components/ShortsLinkHub';
+import { ShortsKitModal } from './components/ShortsKitModal';
 
 const API_KEY_STORAGE = 'cookcut_gemini_api_key';
 const QUICK_SEARCH_KEYWORDS = ['제육볶음', '김치찌개', '닭도리탕', '알리오 올리오', '된장찌개', '계란볶음밥'];
@@ -91,6 +93,14 @@ export function App() {
     if (typeof window === 'undefined') return false;
     return window.location.pathname === '/admin' || window.location.pathname.startsWith('/admin/');
   });
+  const [isShortsHubRoute, setIsShortsHubRoute] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.location.pathname === '/shorts' || window.location.pathname === '/shorts/';
+  });
+  const [shortsKitTarget, setShortsKitTarget] = useState<{
+    recipe: Recipe;
+    shareUrl: string;
+  } | null>(null);
   const [authBanner, setAuthBanner] = useState<{
     message: string;
     showBrowserLink: boolean;
@@ -176,6 +186,11 @@ export function App() {
       title = 'CookCut Admin — 쿡컷 관리자 콘솔';
       description = '쿡컷 서비스 관리 콘솔';
       canonical = `${origin}/admin`;
+    } else if (isShortsHubRoute && !selectedRecipe) {
+      title = '쇼츠·릴스 레시피 모아보기 — 쿡컷 CookCut';
+      description =
+        '쇼츠·릴스에서 본 초간단 자취 요리 레시피를 1~4인분 자동 계량, 원터치 타이머, 쿠팡 재료 바로 담기로 바로 요리하세요.';
+      canonical = `${origin}/shorts`;
     } else if (playingCommunityPost) {
       title = `${playingCommunityPost.title} — ${playingCommunityPost.authorName}의 레시피 | 쿡컷 CookCut`;
       description =
@@ -209,7 +224,7 @@ export function App() {
     if (descEl) descEl.setAttribute('content', description);
     const canonEl = document.querySelector('link[rel="canonical"]');
     if (canonEl) canonEl.setAttribute('href', canonical);
-  }, [isAdminRoute, selectedRecipe, playingCommunityPost, activePostModal, activeTab]);
+  }, [isAdminRoute, isShortsHubRoute, selectedRecipe, playingCommunityPost, activePostModal, activeTab]);
 
   // Support PWA manifest shortcut (?tab=cookbook / ?tab=community), /c/:postId deep link, and Android Share Target
   useEffect(() => {
@@ -859,9 +874,15 @@ export function App() {
           onSignOut={signOutUser}
           onExitAdmin={() => {
             setIsAdminRoute(false);
+            setIsShortsHubRoute(false);
             window.history.pushState({}, '', '/');
           }}
           onOpenPostById={(postId) => setActivePostModal({ postId })}
+          onOpenShortsHub={() => {
+            setIsAdminRoute(false);
+            setIsShortsHubRoute(true);
+            window.history.pushState({}, '', '/shorts');
+          }}
         />
         <CommunityPostModal
           postId={activePostModal?.postId || null}
@@ -881,6 +902,12 @@ export function App() {
             setComposerOpen(true);
           }}
           onMutated={() => setCommunityRefreshNonce((n) => n + 1)}
+          onOpenShortsKit={(post) => {
+            setShortsKitTarget({
+              recipe: communityPostToRecipe(post),
+              shareUrl: `https://cook.heesoo.online/c/${post.id}`,
+            });
+          }}
         />
         <ChefProfileModal
           uid={activeChefUid}
@@ -890,6 +917,44 @@ export function App() {
           onSelectPost={(post) => setActivePostModal({ postId: post.id, initialPost: post })}
           onFollowChanged={() => setCommunityRefreshNonce((n) => n + 1)}
         />
+        {shortsKitTarget && (
+          <ShortsKitModal
+            recipe={shortsKitTarget.recipe}
+            shareUrl={shortsKitTarget.shareUrl}
+            onClose={() => setShortsKitTarget(null)}
+          />
+        )}
+      </>
+    );
+  }
+
+  if (isShortsHubRoute && !selectedRecipe) {
+    return (
+      <>
+        <ShortsLinkHub
+          onGoHome={() => {
+            setIsShortsHubRoute(false);
+            setActiveTab('discover');
+            window.history.pushState({}, '', '/');
+          }}
+          onPlayRecipe={(recipe, post) => {
+            if (post) {
+              openCommunityCookingMode(post);
+            } else {
+              openRecipe(recipe);
+            }
+          }}
+          onOpenShortsKit={(recipe, shareUrl) => {
+            setShortsKitTarget({ recipe, shareUrl });
+          }}
+        />
+        {shortsKitTarget && (
+          <ShortsKitModal
+            recipe={shortsKitTarget.recipe}
+            shareUrl={shortsKitTarget.shareUrl}
+            onClose={() => setShortsKitTarget(null)}
+          />
+        )}
       </>
     );
   }
@@ -1082,6 +1147,12 @@ export function App() {
                 }
               : undefined
           }
+          onOpenShortsKit={() => {
+            const shareUrl = playingCommunityPost
+              ? `https://cook.heesoo.online/c/${playingCommunityPost.id}`
+              : `https://cook.heesoo.online/r/${selectedRecipe.videoId}`;
+            setShortsKitTarget({ recipe: selectedRecipe, shareUrl });
+          }}
         />
       ) : (
         <main className="main-content">
@@ -1614,7 +1685,21 @@ export function App() {
           setComposerOpen(true);
         }}
         onMutated={() => setCommunityRefreshNonce((n) => n + 1)}
+        onOpenShortsKit={(post) => {
+          setShortsKitTarget({
+            recipe: communityPostToRecipe(post),
+            shareUrl: `https://cook.heesoo.online/c/${post.id}`,
+          });
+        }}
       />
+
+      {shortsKitTarget && (
+        <ShortsKitModal
+          recipe={shortsKitTarget.recipe}
+          shareUrl={shortsKitTarget.shareUrl}
+          onClose={() => setShortsKitTarget(null)}
+        />
+      )}
 
       <ChefProfileModal
         uid={activeChefUid}

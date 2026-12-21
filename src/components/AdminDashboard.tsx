@@ -23,6 +23,7 @@ import {
   ShoppingCart,
   Sparkles,
   Trash2,
+  Video,
   XCircle,
 } from 'lucide-react';
 import { formatRelativeKo } from '../utils/community';
@@ -176,6 +177,7 @@ interface AdminDashboardProps {
   onSignOut: () => Promise<void>;
   onExitAdmin: () => void;
   onOpenPostById: (postId: string) => void;
+  onOpenShortsHub?: () => void;
 }
 
 export function AdminDashboard({
@@ -185,6 +187,7 @@ export function AdminDashboard({
   onSignOut,
   onExitAdmin,
   onOpenPostById,
+  onOpenShortsHub,
 }: AdminDashboardProps) {
   const [activeTab, setActiveTab] = useState<AdminTab>('reports');
   const [loading, setLoading] = useState<boolean>(true);
@@ -584,6 +587,17 @@ export function AdminDashboard({
           </div>
 
           <div className="admin-header-actions">
+            {onOpenShortsHub && (
+              <button
+                type="button"
+                className="btn btn-secondary compact"
+                onClick={onOpenShortsHub}
+                title="쇼츠·릴스 프로필 링크 허브 (/shorts)"
+              >
+                <Video size={14} />
+                <span className="hide-mobile">쇼츠 허브</span>
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-ghost compact"

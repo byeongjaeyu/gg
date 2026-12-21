@@ -55,6 +55,7 @@ interface CookingModeProps {
   }) => Promise<boolean>;
   onDeleteSaved: (videoId: string) => Promise<void>;
   onOpenCommunityPost?: () => void;
+  onOpenShortsKit?: () => void;
 }
 
 const QUICK_SERVINGS = [1, 2, 3, 4];
@@ -69,6 +70,7 @@ export function CookingMode({
   onSaveCookbook,
   onDeleteSaved,
   onOpenCommunityPost,
+  onOpenShortsKit,
 }: CookingModeProps) {
   const [viewMode, setViewMode] = useState<'fullscreen' | 'overview'>('fullscreen');
   // slideIndex: 0 = 재료 준비, 1..steps.length = 조리 단계, steps.length + 1 = 요리 완료 & 메모
@@ -1071,6 +1073,11 @@ export function CookingMode({
                     <button type="button" className="btn btn-ghost" onClick={handleShareLink}>
                       <Share2 size={16} /> 링크 공유
                     </button>
+                    {onOpenShortsKit && (
+                      <button type="button" className="btn btn-secondary" onClick={onOpenShortsKit}>
+                        <Video size={16} /> 쇼츠 키트
+                      </button>
+                    )}
                     <button type="button" className="btn btn-ghost" onClick={handleResetProgress}>
                       <RotateCcw size={16} /> 처음부터 다시
                     </button>
@@ -1283,6 +1290,16 @@ export function CookingMode({
           <div className="recipe-source-row">
             <span>출처: {recipe.channelName}</span>
             <div className="source-actions">
+              {onOpenShortsKit && (
+                <button
+                  type="button"
+                  className="text-link-btn"
+                  onClick={onOpenShortsKit}
+                >
+                  <Video size={14} />
+                  쇼츠 키트
+                </button>
+              )}
               <button
                 type="button"
                 className="text-link-btn"
