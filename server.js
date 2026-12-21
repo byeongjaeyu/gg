@@ -3978,7 +3978,7 @@ if (fs.existsSync(distDir)) {
   app.use(express.static(distDir, { index: false }));
 
   app.use(async (req, res, next) => {
-    if (req.method === 'GET' && !req.path.startsWith('/api/')) {
+    if ((req.method === 'GET' || req.method === 'HEAD') && !req.path.startsWith('/api/')) {
       try {
         const seo = await resolveSeoForRequest(req);
         if (seo.noIndexHeader) {
@@ -3986,6 +3986,9 @@ if (fs.existsSync(distDir)) {
         }
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+        if (req.method === 'HEAD') {
+          return res.status(200).end();
+        }
         if (indexHtmlTemplate.includes('<!-- SEO_HEAD_START -->')) {
           const html = indexHtmlTemplate.replace(
             /<!-- SEO_HEAD_START -->[\s\S]*?<!-- SEO_HEAD_END -->/,
