@@ -4491,9 +4491,19 @@ body {
   gap: 6px;
 }
 
+.modal-title-group .meta-badge {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .comment-form {
   display: flex;
   gap: 8px;
+}
+
+.comment-form .btn {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .comments-empty {
