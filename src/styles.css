@@ -6189,6 +6189,11 @@ body {
   font-size: 0.86rem;
 }
 
+.shorts-copy-block-head .btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .shorts-flow-banner {
   padding: 14px 16px;
   border-radius: 16px;
